@@ -56,7 +56,7 @@ import ru.laundrybooking.domain.Membership
 import ru.laundrybooking.domain.Role
 
 @Composable
-internal fun AuthScreen(busy: Boolean, model: LaundryViewModel) {
+internal fun AuthScreen(busy: Boolean, model: LaundryViewModel, openServerSettings: () -> Unit) {
     var register by rememberSaveable { mutableStateOf(false) }
     var username by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
@@ -151,6 +151,11 @@ internal fun AuthScreen(busy: Boolean, model: LaundryViewModel) {
         ) {
             Text(if (register) "Уже есть аккаунт" else "Создать аккаунт")
         }
+        TextButton(
+            onClick = openServerSettings,
+            enabled = !busy,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) { Text("Адрес сервера") }
     }
 }
 

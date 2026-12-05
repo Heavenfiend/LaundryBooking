@@ -114,9 +114,9 @@ def column_of(ws, on: date) -> int:
     raise AssertionError(f"в таблице нет столбца {on}")
 
 
-def row_of(hour: int) -> int:
-    """Номер строки (с 1) для часа hour в экспортированной таблице."""
-    return hour + 2
+def row_of(hour: int, minute: int = 0) -> int:
+    """Номер строки получасовой сетки без дополнительных границ."""
+    return hour * 2 + minute // 30 + 2
 
 
 def upload(actor: Actor, code: str, source):

@@ -54,6 +54,8 @@ internal fun SettingsScreen(
     selectTheme: (ThemeMode) -> Unit,
     busy: Boolean,
     logout: () -> Unit,
+    server: String,
+    openServerSettings: () -> Unit,
 ) {
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -63,6 +65,20 @@ internal fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
+        item {
+            Surface(
+                onClick = openServerSettings,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = colors.surfaceContainerLow,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Адрес сервера", style = MaterialTheme.typography.titleMedium)
+                    Text(server, color = colors.onSurfaceVariant)
+                }
+            }
+        }
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),

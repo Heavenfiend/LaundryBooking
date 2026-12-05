@@ -8,9 +8,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import ru.laundrybooking.domain.Account
 import ru.laundrybooking.domain.Booking
-import ru.laundrybooking.domain.JoinRequest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import ru.laundrybooking.domain.ExcelPreview
+import ru.laundrybooking.domain.ExcelResult
+import ru.laundrybooking.domain.ExcelRow
 import ru.laundrybooking.domain.Laundry
+import ru.laundrybooking.domain.InvalidApiResponse
 import ru.laundrybooking.domain.LaundryDraft
+import ru.laundrybooking.domain.LaundryMember
 import ru.laundrybooking.domain.LaundryService
 import ru.laundrybooking.domain.Membership
 import ru.laundrybooking.domain.Role
@@ -44,10 +51,9 @@ internal class LaundryApiAdapter(private val http: FastApiTransport) : LaundrySe
     override suspend fun join(token: String, code: String): Laundry =
         http.json<LaundryResponse>(laundryPath(code, "join"), token, "POST").toLaundry()
 
-    override suspend fun requests(token: String, code: String): List<JoinRequest> =
+    override suspend fun members(token: String, code: String): List<LaundryMember> =
         http.json<List<MemberResponse>>(laundryPath(code, "members"), token)
-            .filter { it.status == "pending" }
-            .map { JoinRequest(it.userId, it.username, it.displayName) }
+            .map { LaundryMember(it.userId, it.username, it.displayName, it.role, it.status == "pending") }
 
     override suspend fun approve(token: String, code: String, userId: Int) {
         http.request(laundryPath(code, "members", userId.toString(), "approve"), token, "POST") { }
@@ -56,10 +62,10 @@ internal class LaundryApiAdapter(private val http: FastApiTransport) : LaundrySe
     override suspend fun schedule(token: String, code: String): Schedule =
         http.json<ScheduleResponse>(laundryPath(code, "bookings"), token).toSchedule()
 
-    override suspend fun book(token: String, code: String, start: LocalDateTime, note: String): Booking {
+    override suspend fun book(token: String, code: String, start: LocalDateTime, minutes: Int, note: String): Booking {
         // FastAPI передаёт местное время прачечной без смещения часового пояса.
         val format = DateTimeFormatter.ISO_LOCAL_DATE_TIME
-        val body = BookingBody(start.format(format), start.plusHours(1).format(format), note)
+        val body = BookingBody(start.format(format), start.plusMinutes(minutes.toLong()).format(format), note)
         return post<BookingResponse>(laundryPath(code, "bookings"), token) {
             encodeToString(body)
         }.toBooking()
@@ -71,6 +77,20 @@ internal class LaundryApiAdapter(private val http: FastApiTransport) : LaundrySe
 
     override suspend fun exportSchedule(token: String, code: String): ByteArray =
         http.request(laundryPath(code, "export"), token) { it.bytes() }
+
+    override suspend fun previewImport(token: String, code: String, file: ByteArray): ExcelPreview {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("file", "schedule.xlsx", file.toRequestBody(XLSX.toMediaType()))
+            .build()
+        return http.upload<ExcelResponse>(laundryPath(code, "import", "parse"), token, body).toPreview()
+    }
+
+    override suspend fun applyImport(token: String, code: String, rows: List<ExcelRow>): ExcelPreview =
+        post<ExcelResponse>(laundryPath(code, "import", "apply"), token) {
+            encodeToString(ExcelApplyBody(rows.map { row ->
+                ExcelRowDto(row.bookingId, row.date, row.start, row.end, row.member, row.note, row.skip)
+            }, dryRun = false))
+        }.toPreview()
 
     private fun laundryPath(code: String, vararg suffix: String) = listOf("laundries", code) + suffix
 
@@ -139,6 +159,7 @@ private class MemberResponse(
     val username: String,
     @SerialName("display_name") val displayName: String,
     val status: String,
+    val role: String,
 )
 
 @Serializable
@@ -159,11 +180,59 @@ private class ScheduleResponse(
     @SerialName("date_to") val dateTo: String,
     val now: String,
     val bookings: List<BookingResponse>,
+    @SerialName("booking_until") val bookingUntil: String? = null,
+    @SerialName("weekly_remaining_minutes") val remaining: Map<String, Int> = emptyMap(),
+    @SerialName("my_bookings") val mine: List<BookingResponse>? = null,
 ) {
-    fun toSchedule() = Schedule(
-        LocalDate.parse(dateFrom),
-        LocalDate.parse(dateTo),
-        LocalDateTime.parse(now),
-        bookings.map { it.toBooking() },
-    )
+    fun toSchedule(): Schedule {
+        val serverNow = LocalDateTime.parse(now)
+        val entries = bookings.map { it.toBooking() }
+        return Schedule(
+            LocalDate.parse(dateFrom),
+            LocalDate.parse(dateTo),
+            serverNow,
+            entries,
+            bookingUntil?.let(LocalDateTime::parse) ?: serverNow.plusDays(7),
+            remaining.mapKeys { LocalDate.parse(it.key) },
+            mine?.map { it.toBooking() } ?: entries.filter { it.mine },
+        )
+    }
+}
+
+internal const val XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+@Serializable
+private class ExcelRowDto(
+    @SerialName("booking_id") val bookingId: Int? = null,
+    val date: String,
+    val start: String,
+    val end: String,
+    val member: String,
+    val note: String = "",
+    val skip: Boolean = false,
+) {
+    fun toRow() = ExcelRow(bookingId, date, start, end, member, note, skip)
+}
+
+@Serializable
+private class ExcelApplyBody(val rows: List<ExcelRowDto>, @SerialName("dry_run") val dryRun: Boolean)
+
+@Serializable
+private class ExcelRowResultDto(val status: String, val message: String)
+
+@Serializable
+private class ExcelResponse(
+    val rows: List<ExcelRowDto>,
+    val results: List<ExcelRowResultDto>,
+    val ignored: Int = 0,
+    val applied: Boolean = false,
+    val created: Int = 0,
+    val updated: Int = 0,
+) {
+    fun toPreview(): ExcelPreview {
+        if (rows.size != results.size) throw InvalidApiResponse()
+        return ExcelPreview(
+            rows.map { it.toRow() }, results.map { ExcelResult(it.status, it.message) }, ignored, applied, created, updated,
+        )
+    }
 }

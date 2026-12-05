@@ -22,7 +22,8 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..config import now_local, window, window_dt
+from ..booking_policy import ensure_weekly_limit
+from ..config import DAYS_FORWARD, now_local, window, window_dt
 from ..db import get_db
 from ..deps import Ctx, admin_ctx, lock_laundry, member_ctx
 from ..logic import SLOT_CAPACITY, Item, booking_item, find_conflicts
@@ -34,7 +35,7 @@ router = APIRouter(prefix="/api/laundries/{code}", tags=["excel"])
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_FILE_BYTES = 5 * 1024 * 1024
-MAX_SHEET_ROWS = 500
+MAX_SHEET_ROWS = 1500
 MAX_SHEET_COLS = 400
 MAX_ROWS = 5000
 TIME_HEADER = "Время"
@@ -162,19 +163,34 @@ def export_xlsx(ctx: Ctx = Depends(member_ctx), db: Session = Depends(get_db)):
         clashes = key in usernames and key != b.user.username
         return b.user.username if name_counts.get(key, 0) > 1 or clashes else b.user.display_name
 
+    bookings = window_bookings(db, ctx.laundry.id)
+    # Дополнительные границы сохраняют точное время старых записей из Excel.
+    minutes = sorted(set(range(0, 1441, 30)) | {
+        edge.hour * 60 + edge.minute for b in bookings for edge in (b.start_at, b.end_at)
+    })
+    slots = list(zip(minutes, minutes[1:]))
+    slot_indexes = {minute: index for index, minute in enumerate(minutes)}
     grid: dict[tuple[date, int], list[str]] = defaultdict(list)
-    for b in window_bookings(db, ctx.laundry.id):
-        t = b.start_at.replace(minute=0, second=0, microsecond=0)
-        while t < b.end_at:
-            grid[(t.date(), t.hour)].append(label(b))
-            t += timedelta(hours=1)
+    for b in bookings:
+        day = max(lo, b.start_at.date())
+        while day <= min(hi, b.end_at.date()):
+            midnight = datetime.combine(day, time.min)
+            start = max(0, int((b.start_at - midnight).total_seconds() // 60))
+            end = min(1440, int((b.end_at - midnight).total_seconds() // 60))
+            for index in range(slot_indexes[start], slot_indexes[end]):
+                grid[(day, index)].append(label(b))
+            day += timedelta(days=1)
 
     wb = Workbook()
     ws = wb.active
     ws.title = "Расписание"
     ws.append([TIME_HEADER, *days])
-    for hour in range(24):
-        ws.append([f"{hour:02d}:00", *[", ".join(grid[(d, hour)]) or None for d in days]])
+    for index, (start, end) in enumerate(slots):
+        gap = f"{start // 60:02d}:{start % 60:02d}–{end // 60:02d}:{end % 60:02d}"
+        ws.append([gap, *[", ".join(grid[(d, index)]) or None for d in days]])
+        for cell in ws[index + 2][1:]:
+            if cell.value is not None:
+                cell.data_type = "s"
 
     center = Alignment(horizontal="center", vertical="center")
     for cell in ws[1]:
@@ -187,7 +203,7 @@ def export_xlsx(ctx: Ctx = Depends(member_ctx), db: Session = Depends(get_db)):
     for row in ws.iter_rows(min_row=2, max_col=1):
         row[0].font = Font(bold=True)
         row[0].alignment = center
-    ws.column_dimensions["A"].width = 9
+    ws.column_dimensions["A"].width = 14
     for index in range(2, len(days) + 2):
         ws.column_dimensions[get_column_letter(index)].width = 14
     ws.freeze_panes = "B2"
@@ -226,7 +242,11 @@ def read_rows(content: bytes) -> Sheet:
     ws = wb.worksheets[0]
     sheet = [
         list(values)
-        for values in ws.iter_rows(values_only=True, max_row=MAX_SHEET_ROWS, max_col=MAX_SHEET_COLS)
+        for values in ws.iter_rows(
+            values_only=True,
+            max_row=min(ws.max_row or MAX_SHEET_ROWS, MAX_SHEET_ROWS),
+            max_col=min(ws.max_column or MAX_SHEET_COLS, MAX_SHEET_COLS),
+        )
     ]
     today = now_local().date()
     lo, hi = window()
@@ -512,6 +532,16 @@ def import_apply(
         db.rollback()
         return out
 
+    changed = plan.create + plan.update
+    until = now_local() + timedelta(days=DAYS_FORWARD)
+    if any(p.start > until and (p.target is None or p.start != p.target.start_at) for p in changed):
+        raise HTTPException(400, f"Запись открывается за {DAYS_FORWARD} дней до начала слота")
+    previous = plan.delete + [p.target for p in plan.update]
+    ensure_weekly_limit(db, [
+        (b.user_id, b.start_at, b.end_at, -1) for b in previous if b is not None and b.user_id is not None
+    ] + [
+        (p.user.id, p.start, p.end, 1) for p in changed if p.user is not None
+    ])
     for booking in plan.delete:
         db.delete(booking)
     for p in plan.update:

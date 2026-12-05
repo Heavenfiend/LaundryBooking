@@ -19,21 +19,35 @@ class ScheduleTest {
         val previousDay = schedule.slots(today.minusDays(1))
         val currentDay = schedule.slots(today)
 
-        assertEquals(listOf(booking), previousDay[23].bookings)
+        assertEquals(listOf(booking), previousDay[47].bookings)
         assertEquals(listOf(booking), currentDay[0].bookings)
         assertEquals(listOf(booking), currentDay[1].bookings)
-        assertTrue(currentDay[2].bookings.isEmpty())
+        assertEquals(listOf(booking), currentDay[2].bookings)
+        assertTrue(currentDay[3].bookings.isEmpty())
     }
 
     @Test
-    fun adjacentHoursStayFreeAndCurrentHourCanBeBooked() {
+    fun adjacentHalfHoursStayFreeAndSixtyMinutesNeedTwoFreeSlots() {
         val booking = booking(1, today.atTime(9, 0), today.atTime(10, 0))
         val slots = schedule(booking).slots(today)
 
-        assertFalse(slots[7].canBook)
-        assertTrue(slots[8].canBook)
-        assertFalse(slots[9].canBook)
-        assertTrue(slots[10].canBook)
+        assertFalse(slots[16].canBook)
+        assertTrue(slots[17].canBook)
+        assertFalse(slots[18].canBook)
+        assertTrue(slots[20].canBook)
+        assertEquals(listOf(30), schedule(booking).bookingDurations(today.atTime(8, 30)))
+        assertEquals(listOf(30, 60), schedule(booking).bookingDurations(today.atTime(10, 0)))
+    }
+
+    @Test
+    fun historyOnlyContainsCompletedPersonalBookingsWithinFourteenDays() {
+        val cutoff = now.minusDays(14)
+        val recent = booking(1, cutoff.minusMinutes(30), cutoff, mine = true)
+        val old = booking(2, cutoff.minusMinutes(60), cutoff.minusMinutes(1), mine = true)
+        val foreign = booking(3, now.minusHours(1), now)
+        val active = booking(4, now.minusMinutes(30), now.plusMinutes(30), mine = true)
+        assertEquals(listOf(recent), schedule(old, foreign, active, recent).history())
+        assertTrue(schedule().bookingDurations(now.plusDays(7).plusMinutes(30)).isEmpty())
     }
 
     @Test
@@ -48,7 +62,7 @@ class ScheduleTest {
     }
 
     private fun schedule(vararg bookings: Booking) =
-        Schedule(today.minusDays(7), today.plusDays(21), now, bookings.toList())
+        Schedule(today.minusDays(14), today.plusDays(7), now, bookings.toList())
 
     private fun booking(id: Int, start: LocalDateTime, end: LocalDateTime, mine: Boolean = false) =
         Booking(id, "Участник", start, end, note = "", mine = mine)

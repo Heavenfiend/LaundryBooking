@@ -11,8 +11,8 @@ TOKEN_TTL_HOURS = 24 * 14
 # Все времена записей хранятся как «местное» время стиралки (без часового пояса).
 TZ = ZoneInfo(os.getenv("APP_TIMEZONE", "Europe/Moscow"))
 
-DAYS_BACK = 7  # сколько дней до сегодняшнего показываем
-DAYS_FORWARD = 21  # сколько дней после сегодняшнего показываем и даём бронировать
+DAYS_BACK = 14
+DAYS_FORWARD = 7
 
 
 def now_local() -> datetime:

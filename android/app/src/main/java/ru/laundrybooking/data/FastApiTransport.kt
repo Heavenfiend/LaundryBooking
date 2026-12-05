@@ -46,18 +46,22 @@ internal class FastApiTransport(apiUrl: String) {
         payload: String? = null,
     ): T = request(path, token, method, payload) { format.decodeFromString<T>(it.string()) }
 
+    suspend inline fun <reified T> upload(path: List<String>, token: String, body: RequestBody): T =
+        request(path, token, "POST", requestBody = body) { format.decodeFromString<T>(it.string()) }
+
     suspend fun <T> request(
         path: List<String>,
         token: String?,
         method: String = "GET",
         payload: String? = null,
+        requestBody: RequestBody? = null,
         decode: (ResponseBody) -> T,
     ): T {
         val url = base.newBuilder().addPathSegment("api").apply {
             path.forEach { addPathSegment(it) }
         }.build()
         val body = if (method == "POST") {
-            val content = payload?.toRequestBody(JSON_TYPE) ?: ByteArray(0).toRequestBody()
+            val content = requestBody ?: payload?.toRequestBody(JSON_TYPE) ?: ByteArray(0).toRequestBody()
             SingleUseBody(content)
         } else {
             null

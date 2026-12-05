@@ -80,6 +80,9 @@ class ScheduleOut(BaseModel):
     date_to: str
     now: datetime
     bookings: list[BookingOut]
+    booking_until: datetime
+    weekly_remaining_minutes: dict[str, int]
+    my_bookings: list[BookingOut]
 
 
 class ImportRow(BaseModel):

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -52,9 +53,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import ru.laundrybooking.domain.Booking
-import ru.laundrybooking.domain.HourlySlot
-import ru.laundrybooking.domain.JoinRequest
+import ru.laundrybooking.domain.BookingSlot
 import ru.laundrybooking.domain.Laundry
+import ru.laundrybooking.domain.LaundryMember
 import ru.laundrybooking.domain.Membership
 import ru.laundrybooking.domain.Schedule
 
@@ -69,10 +70,10 @@ internal fun LaundryDetailsScreen(page: Page.Details, busy: Boolean, model: Laun
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selectedDay by rememberSaveable { mutableStateOf<String?>(null) }
-    var slotToBook by remember { mutableStateOf<HourlySlot?>(null) }
+    var slotToBook by remember { mutableStateOf<BookingSlot?>(null) }
     var bookingToCancel by remember { mutableStateOf<Booking?>(null) }
-    val tabs = if (laundry.canApprove) listOf("Расписание", "Мои брони", "Заявки")
-    else listOf("Расписание", "Мои брони")
+    val tabs = if (laundry.canApprove) listOf("Расписание", "Мои брони", "Участники", "Excel")
+    else listOf("Расписание", "Мои брони", "Участники")
     val selectedTab = tab.coerceIn(tabs.indices)
 
     Column(Modifier.fillMaxSize()) {
@@ -109,14 +110,18 @@ internal fun LaundryDetailsScreen(page: Page.Details, busy: Boolean, model: Laun
             } else {
                 DetailsPlaceholder(busy, "Брони не загрузились")
             }
-            2 -> RequestsScreen(page.requests, busy, model::approve)
+            2 -> MembersScreen(page.members, laundry.canApprove, busy, model::approve)
+            3 -> ExcelImportScreen(page.importPreview, busy, model)
         }
     }
 
     slotToBook?.let { slot ->
-        BookingDialog(slot, dismiss = { slotToBook = null }) { note ->
-            slotToBook = null
-            model.book(slot.start, note)
+        val durations = page.schedule?.bookingDurations(slot.start).orEmpty()
+        if (durations.isNotEmpty()) {
+            BookingDialog(slot, durations, dismiss = { slotToBook = null }) { minutes, note ->
+                slotToBook = null
+                model.book(slot.start, minutes, note)
+            }
         }
     }
     bookingToCancel?.let { booking ->
@@ -208,15 +213,16 @@ private fun ScheduleScreen(
     selectedDay: String?,
     selectDay: (String) -> Unit,
     busy: Boolean,
-    book: (HourlySlot) -> Unit,
+    book: (BookingSlot) -> Unit,
     cancel: (Booking) -> Unit,
     export: () -> Unit,
 ) {
     val today = schedule.now.toLocalDate()
-    val day = (selectedDay?.let(LocalDate::parse) ?: today).coerceIn(schedule.firstDay, schedule.lastDay)
-    val days = remember(schedule.firstDay, schedule.lastDay) {
-        val count = ChronoUnit.DAYS.between(schedule.firstDay, schedule.lastDay).toInt() + 1
-        List(count) { schedule.firstDay.plusDays(it.toLong()) }
+    val lastDay = minOf(schedule.lastDay, schedule.bookingUntil.toLocalDate())
+    val day = (selectedDay?.let(LocalDate::parse) ?: today).coerceIn(today, lastDay)
+    val days = remember(today, lastDay) {
+        val count = ChronoUnit.DAYS.between(today, lastDay).toInt() + 1
+        List(count) { today.plusDays(it.toLong()) }
     }
     val slots = remember(schedule, day) { schedule.slots(day) }
     val datesScroll = rememberLazyListState(initialFirstVisibleItemIndex = days.indexOf(day).coerceAtLeast(0))
@@ -255,8 +261,9 @@ private fun ScheduleScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(day.format(LONG_DAY), style = MaterialTheme.typography.titleMedium)
+                val remaining = schedule.minutesLeft(day)
                 Text(
-                    "Местное время прачечной",
+                    if (remaining == null) "Местное время прачечной" else "На эту неделю осталось ${formatMinutes(remaining)} из 4 ч",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -264,15 +271,16 @@ private fun ScheduleScreen(
             TextButton(onClick = export, enabled = !busy) { Text("Сохранить Excel") }
         }
         key(day) {
-            val hoursScroll = rememberLazyListState(initialFirstVisibleItemIndex = if (day == today) schedule.now.hour else 0)
+            val first = if (day == today) slots.indexOfFirst { it.end > schedule.now }.coerceAtLeast(0) else 0
+            val slotsScroll = rememberLazyListState(initialFirstVisibleItemIndex = first)
             LazyColumn(
-                state = hoursScroll,
+                state = slotsScroll,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 20.dp, top = 6.dp, end = 20.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(slots, key = { hour, _ -> hour }) { _, slot ->
-                    SlotCard(slot, schedule.now, busy, book, cancel)
+                itemsIndexed(slots, key = { index, _ -> index }) { _, slot ->
+                    SlotCard(slot, schedule.now, schedule.bookingUntil, busy, book, cancel)
                 }
             }
         }
@@ -281,10 +289,11 @@ private fun ScheduleScreen(
 
 @Composable
 private fun SlotCard(
-    slot: HourlySlot,
+    slot: BookingSlot,
     now: LocalDateTime,
+    bookingUntil: LocalDateTime,
     busy: Boolean,
-    book: (HourlySlot) -> Unit,
+    book: (BookingSlot) -> Unit,
     cancel: (Booking) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -318,6 +327,7 @@ private fun SlotCard(
                     ) { Text("Забронировать") }
                     own -> StatusLabel("Ваша бронь", colors.primaryContainer, colors.onPrimaryContainer)
                     occupied -> StatusLabel("Занято", colors.tertiaryContainer, colors.onTertiaryContainer)
+                    slot.start > bookingUntil -> Text("Запись ещё закрыта", style = MaterialTheme.typography.labelLarge)
                     else -> Text("Время прошло", style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -340,12 +350,14 @@ private fun SlotCard(
 @Composable
 private fun MyBookings(schedule: Schedule, busy: Boolean, cancel: (Booking) -> Unit) {
     val upcoming = remember(schedule) { schedule.myBookings() }
+    val history = remember(schedule) { schedule.history() }
     val colors = MaterialTheme.colorScheme
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item { Text("Предстоящие", style = MaterialTheme.typography.titleMedium) }
         if (upcoming.isEmpty()) {
             item { EmptyPanel("Предстоящих броней нет") }
         }
@@ -376,24 +388,41 @@ private fun MyBookings(schedule: Schedule, busy: Boolean, cancel: (Booking) -> U
                 }
             }
         }
+        item { Text("История за 14 дней", style = MaterialTheme.typography.titleMedium) }
+        if (history.isEmpty()) item { EmptyPanel("Завершённых броней нет") }
+        items(history, key = { it.id }) { booking ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = colors.surfaceContainerLow,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(booking.fullTimeRange(), style = MaterialTheme.typography.titleMedium)
+                    if (booking.note.isNotEmpty()) Text(booking.note)
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun RequestsScreen(requests: List<JoinRequest>?, busy: Boolean, approve: (Int) -> Unit) {
-    if (requests == null) {
-        DetailsPlaceholder(busy, "Заявки не загрузились")
+private fun MembersScreen(members: List<LaundryMember>?, canApprove: Boolean, busy: Boolean, approve: (Int) -> Unit) {
+    if (members == null) {
+        DetailsPlaceholder(busy, "Участники не загрузились")
         return
     }
+    val pending = members.filter { it.pending }
+    val active = members.filterNot { it.pending }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (requests.isEmpty()) {
-            item { EmptyPanel("Новых заявок нет") }
+        if (canApprove) {
+            item { Text("Заявки", style = MaterialTheme.typography.titleMedium) }
+            if (pending.isEmpty()) item { EmptyPanel("Новых заявок нет") }
         }
-        items(requests, key = { it.userId }) { request ->
+        items(pending, key = { it.userId }) { request ->
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
@@ -416,6 +445,24 @@ private fun RequestsScreen(requests: List<JoinRequest>?, busy: Boolean, approve:
                 }
             }
         }
+        item { Text("Список участников", style = MaterialTheme.typography.titleMedium) }
+        items(active, key = { it.userId }) { member ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(member.displayName, style = MaterialTheme.typography.titleMedium)
+                    val role = when (member.role) {
+                        "owner" -> "Владелец"
+                        "admin" -> "Администратор"
+                        else -> "Участник"
+                    }
+                    Text("@${member.username} · $role", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 
@@ -431,16 +478,28 @@ private fun DetailsPlaceholder(busy: Boolean, title: String) {
 }
 
 @Composable
-private fun BookingDialog(slot: HourlySlot, dismiss: () -> Unit, confirm: (String) -> Unit) {
+private fun BookingDialog(slot: BookingSlot, durations: List<Int>, dismiss: () -> Unit, confirm: (Int, String) -> Unit) {
     var note by rememberSaveable { mutableStateOf("") }
+    var minutes by rememberSaveable(slot.start) { mutableIntStateOf(durations.first()) }
+    val selected = minutes.takeIf { it in durations } ?: durations.first()
     val noteTooLong = note.trim().let { it.codePointCount(0, it.length) > 200 }
     AlertDialog(
         onDismissRequest = dismiss,
         icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
-        title = { Text("Забронировать час?") },
+        title = { Text("Забронировать время?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("${slot.start.format(DATE_AND_HOUR)}–${slot.end.format(HOUR)}")
+                Text("${slot.start.format(DATE_AND_HOUR)}–${slot.start.plusMinutes(selected.toLong()).format(HOUR)}")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(30, 60).forEach { duration ->
+                        FilterChip(
+                            selected = selected == duration,
+                            enabled = duration in durations,
+                            onClick = { minutes = duration },
+                            label = { Text("$duration мин") },
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -457,13 +516,19 @@ private fun BookingDialog(slot: HourlySlot, dismiss: () -> Unit, confirm: (Strin
         },
         confirmButton = {
             Button(
-                onClick = { confirm(note) },
+                onClick = { confirm(selected, note) },
                 enabled = !noteTooLong,
                 shape = MaterialTheme.shapes.medium,
             ) { Text("Подтвердить") }
         },
         dismissButton = { TextButton(onClick = dismiss) { Text("Назад") } },
     )
+}
+
+private fun formatMinutes(minutes: Int): String = when {
+    minutes < 60 -> "$minutes мин"
+    minutes % 60 == 0 -> "${minutes / 60} ч"
+    else -> "${minutes / 60} ч ${minutes % 60} мин"
 }
 
 private val RUSSIAN = Locale.forLanguageTag("ru")

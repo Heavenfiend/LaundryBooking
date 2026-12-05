@@ -18,29 +18,35 @@ from helpers import (
 # ---------- экспорт ----------
 
 
-def test_export_is_a_grid_like_the_site(owner, code, member):
+def test_export_is_a_half_hour_grid(owner, code, member):
     book(owner, code, day(1), 9)
     book(member, code, day(2), 23)
     ws = export(member, code).active  # экспорт доступен обычному участнику
 
-    assert ws.max_row == 25  # заголовок + 24 часа
-    assert ws.max_column == 30  # время + 29 дней
+    assert ws.max_row == 49  # заголовок и 48 получасовых интервалов
+    assert ws.max_column == 23  # время и 22 дня
     assert ws.cell(1, 1).value == "Время"
-    assert ws.cell(1, 2).value.date() == day(-7)
-    assert ws.cell(1, 30).value.date() == day(21)
-    assert [ws.cell(r, 1).value for r in (2, 11, 25)] == ["00:00", "09:00", "23:00"]
+    assert ws.cell(1, 2).value.date() == day(-14)
+    assert ws.cell(1, 23).value.date() == day(7)
+    assert [ws.cell(r, 1).value for r in (2, row_of(9), row_of(23, 30))] == [
+        "00:00–00:30", "09:00–09:30", "23:30–24:00",
+    ]
 
     assert ws.cell(row_of(9), column_of(ws, day(1))).value == "Аня"
     assert ws.cell(row_of(23), column_of(ws, day(2))).value == "Боря"
     filled = [c.value for row in ws.iter_rows(min_row=2, min_col=2) for c in row if c.value]
-    assert sorted(filled) == ["Аня", "Боря"]
+    assert sorted(filled) == ["Аня", "Аня", "Боря", "Боря"]
 
 
-def test_export_fills_every_hour_of_a_long_booking(owner, code):
-    book(owner, code, day(1), 9, hours=3)
+def test_export_only_fills_the_booked_half_hour(owner, code):
+    result = owner.post(f"/laundries/{code}/bookings", json={
+        "start": f"{day(1)}T09:30", "end": f"{day(1)}T10:00",
+    })
+    assert result.status_code == 200
     ws = export(owner, code).active
     column = column_of(ws, day(1))
-    assert [ws.cell(row_of(h), column).value for h in (8, 9, 10, 11, 12)] == [None, "Аня", "Аня", "Аня", None]
+    assert [ws.cell(row_of(9, m), column).value for m in (0, 30)] == [None, "Аня"]
+    assert ws.cell(row_of(10), column).value is None
 
 
 def test_export_uses_login_when_display_names_clash(client, owner, code):
@@ -54,27 +60,38 @@ def test_export_uses_login_when_display_names_clash(client, owner, code):
     assert ws.cell(row_of(10), column).value == second.username
 
     body = upload(owner, code, export(owner, code)).json()
-    assert statuses(body) == ["unchanged", "unchanged"]  # логины однозначно находят участников
+    assert statuses(body) == ["unchanged"] * 4  # логины однозначно находят участников
 
 
 # ---------- импорт: разбор ----------
 
 
 def test_reimport_of_untouched_export_changes_nothing(owner, code, member):
-    book(owner, code, day(1), 9, hours=2)
+    book(owner, code, day(1), 9)
     book(member, code, day(2), 23)
     response = upload(owner, code, export(owner, code))
     assert response.status_code == 200
     body = response.json()
 
-    assert statuses(body) == ["unchanged"] * 3  # три заполненные ячейки
+    assert statuses(body) == ["unchanged"] * 4
     assert body["missing"] == []
     assert body["ignored"] == 0
-    assert {"date": str(day(2)), "start": "23:00", "end": "24:00"}.items() <= body["rows"][-1].items()
+    assert {"date": str(day(2)), "start": "23:30", "end": "24:00"}.items() <= body["rows"][-1].items()
 
     result = apply_import(owner, code, body["rows"]).json()
     assert (result["applied"], result["created"], result["updated"], result["deleted"]) == (True, 0, 0, 0)
     assert len(bookings(owner, code)) == 2
+
+
+def test_import_respects_weekly_limit_atomically(owner, code):
+    rows = [
+        {"date": str(day(1)), "start": f"{hour:02d}:00", "end": f"{hour + 1:02d}:00", "member": owner.name}
+        for hour in range(9, 14)
+    ]
+    response = apply_import(owner, code, rows)
+    assert response.status_code == 409
+    assert "Лимит исчерпан" in response.json()["detail"]
+    assert bookings(owner, code) == []
 
 
 def test_new_cells_become_bookings_for_members_and_guests(owner, code, member):
@@ -228,9 +245,10 @@ def test_empty_cell_offers_deletion_but_keeps_booking_by_default(owner, code):
     cleared = book(owner, code, day(1), 10)
     table = export(owner, code)
     table.active.cell(row_of(10), column_of(table.active, day(1))).value = None
+    table.active.cell(row_of(10, 30), column_of(table.active, day(1))).value = None
 
     body = upload(owner, code, table).json()
-    assert statuses(body) == ["unchanged"]
+    assert statuses(body) == ["unchanged", "unchanged"]
     assert [(m["booking_id"], m["label"], m["start"]) for m in body["missing"]] == [
         (cleared["id"], "Аня", f"{day(1)}T10:00:00")
     ]
@@ -257,7 +275,9 @@ def test_times_and_days_absent_from_table_are_not_treated_as_empty(owner, code):
 
 
 def test_long_booking_is_missing_only_if_all_its_cells_are_empty(owner, code):
-    booking = book(owner, code, day(1), 9, hours=2)
+    row = {"date": str(day(1)), "start": "09:00", "end": "11:00", "member": owner.name}
+    assert apply_import(owner, code, [row]).json()["applied"] is True
+    booking = bookings(owner, code)[0]
     header = ["Время", day(1)]
 
     partly_empty = upload(owner, code, grid(header, ["09:00", "Аня"], ["10:00", None])).json()

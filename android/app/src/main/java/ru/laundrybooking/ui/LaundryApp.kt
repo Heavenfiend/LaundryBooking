@@ -1,6 +1,5 @@
 package ru.laundrybooking.ui
 
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +38,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -53,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.IOException
 import ru.laundrybooking.R
+import ru.laundrybooking.data.XLSX
+import ru.laundrybooking.domain.Booking
 import ru.laundrybooking.domain.Membership
 
 private val LightColors = lightColorScheme(
@@ -111,11 +115,20 @@ internal fun LaundryTheme(dark: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun LaundryApp(model: LaundryViewModel, theme: ThemeMode, selectTheme: (ThemeMode) -> Unit) {
+internal fun LaundryApp(
+    model: LaundryViewModel,
+    theme: ThemeMode,
+    server: String,
+    bookingConfirmed: (Booking) -> Unit,
+    changeServer: (String) -> Unit,
+    selectTheme: (ThemeMode) -> Unit,
+) {
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var inviteCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var showServer by rememberSaveable { mutableStateOf(false) }
     val exportPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        ActivityResultContracts.CreateDocument(XLSX),
     ) { uri ->
         model.finishExcel(uri?.let { destination ->
             { bytes ->
@@ -124,6 +137,12 @@ internal fun LaundryApp(model: LaundryViewModel, theme: ThemeMode, selectTheme: 
                 output.use { it.write(bytes) }
             }
         })
+    }
+    LaunchedEffect(state.bookingConfirmation) {
+        state.bookingConfirmation?.let {
+            model.bookingConfirmationShown()
+            bookingConfirmed(it)
+        }
     }
     LaunchedEffect(state.exportFilename, state.busy) {
         val filename = state.exportFilename
@@ -144,13 +163,7 @@ internal fun LaundryApp(model: LaundryViewModel, theme: ThemeMode, selectTheme: 
                 back = model::backToHome,
                 refresh = model::refresh,
                 openSettings = model::openSettings,
-                share = { code ->
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "ID прачечной в LaundryBooking — $code")
-                    }
-                    context.startActivity(Intent.createChooser(send, null))
-                },
+                share = { code -> inviteCode = code },
             )
         }
     }) { padding ->
@@ -166,11 +179,14 @@ internal fun LaundryApp(model: LaundryViewModel, theme: ThemeMode, selectTheme: 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (val auth = state.auth) {
                         AuthState.Restoring -> Loading()
-                        AuthState.RetryRestore -> if (state.busy) Loading() else RestoreSession(model)
-                        AuthState.SignedOut -> AuthScreen(state.busy, model)
+                        AuthState.RetryRestore -> if (state.busy) Loading() else RestoreSession(model) { showServer = true }
+                        AuthState.SignedOut -> AuthScreen(state.busy, model) { showServer = true }
                         is AuthState.SignedIn -> when (val page = state.page) {
                             Page.Home -> HomeScreen(auth.account, state.laundries, state.busy, model)
-                            Page.Settings -> SettingsScreen(auth.account, theme, selectTheme, state.busy, model::logout)
+                            Page.Settings -> SettingsScreen(
+                                auth.account, theme, selectTheme, state.busy, model::logout,
+                                server, openServerSettings = { showServer = true },
+                            )
                             Page.Create -> CreateLaundryScreen(state.busy, model::create)
                             Page.Find -> FindLaundryScreen(state.busy, model::find)
                             is Page.Details -> key(page.laundry.code) {
@@ -180,6 +196,13 @@ internal fun LaundryApp(model: LaundryViewModel, theme: ThemeMode, selectTheme: 
                     }
                 }
             }
+        }
+    }
+    inviteCode?.let { code -> InviteDialog(code) { inviteCode = null } }
+    if (showServer) {
+        ServerAddressDialog(server, dismiss = { showServer = false }) {
+            showServer = false
+            changeServer(it)
         }
     }
 }
@@ -220,7 +243,7 @@ private fun LaundryTopBar(
         actions = {
             if (page is Page.Details) {
                 IconButton(onClick = { share(page.laundry.code) }, enabled = !busy) {
-                    Icon(Icons.Default.Share, contentDescription = "Поделиться ID")
+                    Icon(Icons.Default.Share, contentDescription = "Поделиться прачечной")
                 }
             }
             if (page == Page.Home || (page is Page.Details && page.laundry.membership == Membership.ACTIVE)) {
@@ -250,7 +273,7 @@ internal fun Loading() {
 }
 
 @Composable
-private fun RestoreSession(model: LaundryViewModel) {
+private fun RestoreSession(model: LaundryViewModel, openServerSettings: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -258,6 +281,7 @@ private fun RestoreSession(model: LaundryViewModel) {
         Text("Восстановление сеанса", style = MaterialTheme.typography.headlineSmall)
         Button(onClick = model::restoreSession) { Text("Повторить") }
         TextButton(onClick = model::logout) { Text("Войти заново") }
+        TextButton(onClick = openServerSettings) { Text("Адрес сервера") }
     }
 }
 

@@ -18,9 +18,10 @@ import ru.laundrybooking.domain.ApiHttpError
 import ru.laundrybooking.domain.ApiUnavailable
 import ru.laundrybooking.domain.Booking
 import ru.laundrybooking.domain.InvalidApiResponse
-import ru.laundrybooking.domain.JoinRequest
+import ru.laundrybooking.domain.ExcelPreview
 import ru.laundrybooking.domain.Laundry
 import ru.laundrybooking.domain.LaundryDraft
+import ru.laundrybooking.domain.LaundryMember
 import ru.laundrybooking.domain.LaundryService
 import ru.laundrybooking.domain.Membership
 import ru.laundrybooking.domain.Schedule
@@ -41,7 +42,8 @@ internal sealed interface Page {
     data class Details(
         val laundry: Laundry,
         val schedule: Schedule? = null,
-        val requests: List<JoinRequest>? = null,
+        val members: List<LaundryMember>? = null,
+        val importPreview: ExcelPreview? = null,
     ) : Page
 }
 
@@ -53,23 +55,36 @@ internal data class UiState(
     val error: String? = null,
     val notice: String? = null,
     val exportFilename: String? = null,
+    val bookingConfirmation: Booking? = null,
 )
 
 internal class LaundryViewModel(
-    private val service: LaundryService,
-    private val sessions: SessionStore,
+    private var service: LaundryService,
+    private var sessions: SessionStore,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(UiState())
     val state = mutableState.asStateFlow()
 
     private var token: String? = null
     private var excelFile: ByteArray? = null
+    private var invitation: String? = null
 
     init {
         restoreSession()
     }
 
-    fun restoreSession() = request {
+    fun restoreSession() = request { restoreSavedSession() }
+
+    fun changeServer(service: LaundryService, sessions: SessionStore) = request {
+        this.service = service
+        this.sessions = sessions
+        token = null
+        excelFile = null
+        mutableState.value = UiState(busy = true)
+        restoreSavedSession()
+    }
+
+    private suspend fun restoreSavedSession() {
         val saved = sessions.load()
         if (saved == null) {
             mutableState.update { it.copy(auth = AuthState.SignedOut) }
@@ -109,6 +124,19 @@ internal class LaundryViewModel(
     fun openCreate() = navigate(Page.Create)
     fun openFind() = navigate(Page.Find)
     fun openSettings() = navigate(Page.Settings)
+
+    fun receiveInvitation(code: String) {
+        if (!CODE.matches(code)) return
+        invitation = code
+        openInvitationIfReady()
+    }
+
+    private fun openInvitationIfReady() {
+        val code = invitation ?: return
+        if (state.value.busy || state.value.auth !is AuthState.SignedIn) return
+        invitation = null
+        openLaundry(code)
+    }
 
     fun backToHome() {
         if (state.value.page == Page.Settings) {
@@ -169,21 +197,22 @@ internal class LaundryViewModel(
     fun approve(userId: Int) = authenticated { token ->
         val page = details() ?: return@authenticated
         val laundry = page.laundry
-        if (!laundry.canApprove || page.requests.orEmpty().none { it.userId == userId }) {
+        if (!laundry.canApprove || page.members.orEmpty().none { it.userId == userId && it.pending }) {
             return@authenticated
         }
         service.approve(token, laundry.code, userId)
-        updateDetails { it.copy(requests = it.requests?.filterNot { request -> request.userId == userId }) }
+        updateDetails { it.copy(members = it.members?.map { member ->
+            if (member.userId == userId) member.copy(pending = false) else member
+        }) }
         showNotice("Заявка одобрена.")
         setLaundry(service.laundry(token, laundry.code))
-        loadRequests(token, laundry.code)
+        loadMembers(token, laundry.code)
     }
 
-    fun book(start: LocalDateTime, note: String) = authenticated { token ->
+    fun book(start: LocalDateTime, minutes: Int, note: String) = authenticated { token ->
         val page = details() ?: return@authenticated
         val schedule = page.schedule ?: return@authenticated
-        val slot = schedule.slots(start.toLocalDate()).firstOrNull { it.start == start }
-        if (slot?.canBook != true || start.toLocalDate() !in schedule.firstDay..schedule.lastDay) {
+        if (minutes !in schedule.bookingDurations(start)) {
             showError("Это время недоступно. Обновите расписание.")
             return@authenticated
         }
@@ -192,9 +221,14 @@ internal class LaundryViewModel(
             return@authenticated
         }
         try {
-            val booking = service.book(token, page.laundry.code, start, note.trim())
-            updateDetails { it.copy(schedule = schedule.copy(bookings = schedule.bookings + booking)) }
+            val booking = service.book(token, page.laundry.code, start, minutes, note.trim())
+            updateDetails { it.copy(schedule = schedule.copy(
+                bookings = schedule.bookings + booking,
+                personalBookings = schedule.personalBookings + booking,
+            )) }
             showNotice("Бронь создана.")
+            mutableState.update { it.copy(bookingConfirmation = booking) }
+            loadSchedule(token, page.laundry.code)
         } catch (e: ApiHttpError) {
             if (e.status == 409 || e.status == 400) resyncSchedule(token, page.laundry.code)
             throw e
@@ -204,18 +238,68 @@ internal class LaundryViewModel(
     fun cancelBooking(booking: Booking) = authenticated { token ->
         val page = details() ?: return@authenticated
         val schedule = page.schedule ?: return@authenticated
-        if (schedule.bookings.none { it.id == booking.id && it.canCancel(schedule.now) }) {
+        if (schedule.personalBookings.none { it.id == booking.id && it.canCancel(schedule.now) }) {
             return@authenticated
         }
         try {
             service.cancelBooking(token, page.laundry.code, booking.id)
             updateDetails {
-                it.copy(schedule = schedule.copy(bookings = schedule.bookings.filterNot { b -> b.id == booking.id }))
+                it.copy(schedule = schedule.copy(
+                    bookings = schedule.bookings.filterNot { b -> b.id == booking.id },
+                    personalBookings = schedule.personalBookings.filterNot { b -> b.id == booking.id },
+                ))
             }
             showNotice("Бронь отменена.")
+            loadSchedule(token, page.laundry.code)
         } catch (e: ApiHttpError) {
             if (e.status == 404 || e.status == 400) resyncSchedule(token, page.laundry.code)
             throw e
+        }
+    }
+
+    fun bookingConfirmationShown() {
+        mutableState.update { it.copy(bookingConfirmation = null) }
+    }
+
+    fun previewImport(read: () -> ByteArray) = authenticated { token ->
+        val page = details() ?: return@authenticated
+        if (!page.laundry.canApprove) return@authenticated
+        val content = try {
+            withContext(Dispatchers.IO) { read() }
+        } catch (_: IOException) {
+            showError("Не удалось открыть файл Excel.")
+            return@authenticated
+        } catch (_: SecurityException) {
+            showError("Нет доступа к файлу Excel.")
+            return@authenticated
+        }
+        if (content.size > MAX_EXCEL_BYTES) {
+            showError("Выберите файл Excel размером до 5 МБ.")
+            return@authenticated
+        }
+        val preview = service.previewImport(token, page.laundry.code, content)
+        updateDetails { it.copy(importPreview = preview) }
+    }
+
+    fun setImportRowSkipped(index: Int, skip: Boolean) = updateDetails { page ->
+        val preview = page.importPreview
+        if (state.value.busy || preview == null) page
+        else page.copy(importPreview = preview.copy(rows = preview.rows.mapIndexed { position, row ->
+            if (position == index) row.copy(skip = skip) else row
+        }))
+    }
+
+    fun applyImport() = authenticated { token ->
+        val page = details() ?: return@authenticated
+        val preview = page.importPreview ?: return@authenticated
+        if (!page.laundry.canApprove) return@authenticated
+        val result = service.applyImport(token, page.laundry.code, preview.rows)
+        if (result.applied) {
+            updateDetails { it.copy(importPreview = null) }
+            showNotice("Импорт завершён. Добавлено: ${result.created}, обновлено: ${result.updated}.")
+            loadSchedule(token, page.laundry.code)
+        } else {
+            updateDetails { it.copy(importPreview = result.copy(ignored = preview.ignored)) }
         }
     }
 
@@ -294,12 +378,12 @@ internal class LaundryViewModel(
     private suspend fun loadDetailsContent(token: String, laundry: Laundry) {
         if (laundry.membership != Membership.ACTIVE) return
         loadSchedule(token, laundry.code)
-        if (laundry.canApprove) loadRequests(token, laundry.code)
+        loadMembers(token, laundry.code)
     }
 
-    private suspend fun loadRequests(token: String, code: String) {
-        val requests = service.requests(token, code)
-        updateDetails { it.copy(requests = requests) }
+    private suspend fun loadMembers(token: String, code: String) {
+        val members = service.members(token, code)
+        updateDetails { it.copy(members = members) }
     }
 
     private suspend fun loadSchedule(token: String, code: String) {
@@ -323,7 +407,8 @@ internal class LaundryViewModel(
         it.copy(
             laundry = laundry,
             schedule = it.schedule.takeIf { laundry.membership == Membership.ACTIVE },
-            requests = it.requests.takeIf { laundry.canApprove },
+            members = it.members.takeIf { laundry.membership == Membership.ACTIVE },
+            importPreview = it.importPreview.takeIf { laundry.canApprove },
         )
     }
 
@@ -361,6 +446,7 @@ internal class LaundryViewModel(
                 showError("Сервер вернул некорректную дату или время.")
             } finally {
                 mutableState.update { it.copy(busy = false) }
+                openInvitationIfReady()
             }
         }
     }
@@ -372,3 +458,5 @@ internal class LaundryViewModel(
         val CODE = Regex("[A-Z0-9]{6}")
     }
 }
+
+internal const val MAX_EXCEL_BYTES = 5 * 1024 * 1024

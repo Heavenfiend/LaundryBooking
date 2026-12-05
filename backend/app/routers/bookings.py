@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from ..config import DAYS_FORWARD, now_local, window, window_dt
+from ..booking_policy import BOOKING_DURATIONS, WEEK, WEEKLY_LIMIT, ensure_weekly_limit, week_start, weekly_usage
+from ..config import DAYS_BACK, DAYS_FORWARD, now_local, window, window_dt
 from ..db import get_db
 from ..deps import Ctx, lock_laundry, member_ctx
 from ..logic import SLOT_CAPACITY, booking_item, find_conflicts
@@ -41,11 +42,33 @@ def booking_out(b: Booking, user_id: int) -> BookingOut:
 @router.get("", response_model=ScheduleOut)
 def schedule(ctx: Ctx = Depends(member_ctx), db: Session = Depends(get_db)):
     lo, hi = window()
+    now = now_local()
+    until = now + timedelta(days=DAYS_FORWARD)
+    first_week = week_start(now)
+    last_week = week_start(until + max(BOOKING_DURATIONS))
+    usage = weekly_usage(db, {ctx.user.id}, first_week, last_week + WEEK)
+    remaining = {
+        week.date().isoformat(): max(0, int((WEEKLY_LIMIT - usage[ctx.user.id, week]).total_seconds() // 60))
+        for week in (first_week + i * WEEK for i in range((last_week - first_week).days // 7 + 1))
+    }
+    mine = db.scalars(
+        select(Booking)
+        .where(
+            Booking.laundry_id == ctx.laundry.id,
+            Booking.user_id == ctx.user.id,
+            Booking.end_at >= now - timedelta(days=DAYS_BACK),
+        )
+        .options(selectinload(Booking.user))
+        .order_by(Booking.start_at, Booking.id)
+    ).all()
     return ScheduleOut(
         date_from=lo.isoformat(),
         date_to=hi.isoformat(),
-        now=now_local(),
+        now=now,
         bookings=[booking_out(b, ctx.user.id) for b in window_bookings(db, ctx.laundry.id)],
+        booking_until=until,
+        weekly_remaining_minutes=remaining,
+        my_bookings=[booking_out(b, ctx.user.id) for b in mine],
     )
 
 
@@ -53,17 +76,18 @@ def schedule(ctx: Ctx = Depends(member_ctx), db: Session = Depends(get_db)):
 def create_booking(data: BookingIn, ctx: Ctx = Depends(member_ctx), db: Session = Depends(get_db)):
     start = data.start.replace(tzinfo=None, second=0, microsecond=0)
     end = data.end.replace(tzinfo=None, second=0, microsecond=0)
-    now = now_local()
     if end <= start:
         raise HTTPException(400, "Конец должен быть позже начала")
-    if end - start > timedelta(hours=24):
-        raise HTTPException(400, "Слишком длинная запись")
-    if end <= now:
-        raise HTTPException(400, "Нельзя записаться на прошедшее время")
-    if start.date() > now.date() + timedelta(days=DAYS_FORWARD):
-        raise HTTPException(400, f"Записываться можно не дальше чем на {DAYS_FORWARD} дн. вперёд")
+    if start.minute not in (0, 30) or end - start not in BOOKING_DURATIONS:
+        raise HTTPException(400, "Выберите слот на 30 или 60 минут с началом в :00 или :30")
 
     lock_laundry(db, ctx.laundry)
+    now = now_local()
+    if start < now:
+        raise HTTPException(400, "Нельзя записаться на прошедшее время")
+    if start > now + timedelta(days=DAYS_FORWARD):
+        raise HTTPException(400, f"Запись открывается за {DAYS_FORWARD} дней до начала слота")
+    ensure_weekly_limit(db, [(ctx.user.id, start, end, 1)])
     pool = [
         booking_item(b)
         for b in db.scalars(
