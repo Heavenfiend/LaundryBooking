@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.time.DateTimeException
 import java.time.LocalDateTime
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +17,7 @@ import ru.laundrybooking.domain.ApiHttpError
 import ru.laundrybooking.domain.ApiUnavailable
 import ru.laundrybooking.domain.Booking
 import ru.laundrybooking.domain.InvalidApiResponse
+import ru.laundrybooking.domain.Invitation
 import ru.laundrybooking.domain.ExcelPreview
 import ru.laundrybooking.domain.Laundry
 import ru.laundrybooking.domain.LaundryDraft
@@ -43,6 +43,7 @@ internal sealed interface Page {
         val laundry: Laundry,
         val schedule: Schedule? = null,
         val members: List<LaundryMember>? = null,
+        val membersRequested: Boolean = false,
         val importPreview: ExcelPreview? = null,
     ) : Page
 }
@@ -59,8 +60,8 @@ internal data class UiState(
 )
 
 internal class LaundryViewModel(
-    private var service: LaundryService,
-    private var sessions: SessionStore,
+    private val service: LaundryService,
+    private val sessions: SessionStore,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(UiState())
     val state = mutableState.asStateFlow()
@@ -74,15 +75,6 @@ internal class LaundryViewModel(
     }
 
     fun restoreSession() = request { restoreSavedSession() }
-
-    fun changeServer(service: LaundryService, sessions: SessionStore) = request {
-        this.service = service
-        this.sessions = sessions
-        token = null
-        excelFile = null
-        mutableState.value = UiState(busy = true)
-        restoreSavedSession()
-    }
 
     private suspend fun restoreSavedSession() {
         val saved = sessions.load()
@@ -126,7 +118,6 @@ internal class LaundryViewModel(
     fun openSettings() = navigate(Page.Settings)
 
     fun receiveInvitation(code: String) {
-        if (!CODE.matches(code)) return
         invitation = code
         openInvitationIfReady()
     }
@@ -139,7 +130,7 @@ internal class LaundryViewModel(
     }
 
     fun backToHome() {
-        if (state.value.page == Page.Settings) {
+        if (state.value.page !is Page.Details) {
             navigate(Page.Home)
             return
         }
@@ -174,9 +165,9 @@ internal class LaundryViewModel(
     }
 
     fun find(code: String) = authenticated { token ->
-        val normalized = code.trim().uppercase(Locale.ROOT)
-        if (!CODE.matches(normalized)) {
-            showError("Введите ID из шести латинских букв и цифр.")
+        val normalized = Invitation.fromInput(code)
+        if (normalized == null) {
+            showError("Введите ID из шести букв и цифр или ссылку на прачечную.")
             return@authenticated
         }
         showLaundry(token, service.laundry(token, normalized))
@@ -378,6 +369,13 @@ internal class LaundryViewModel(
     private suspend fun loadDetailsContent(token: String, laundry: Laundry) {
         if (laundry.membership != Membership.ACTIVE) return
         loadSchedule(token, laundry.code)
+        if (details()?.membersRequested == true) loadMembers(token, laundry.code)
+    }
+
+    fun requestMembers() = authenticated { token ->
+        val laundry = details()?.laundry ?: return@authenticated
+        if (laundry.membership != Membership.ACTIVE) return@authenticated
+        updateDetails { it.copy(membersRequested = true) }
         loadMembers(token, laundry.code)
     }
 
@@ -408,6 +406,7 @@ internal class LaundryViewModel(
             laundry = laundry,
             schedule = it.schedule.takeIf { laundry.membership == Membership.ACTIVE },
             members = it.members.takeIf { laundry.membership == Membership.ACTIVE },
+            membersRequested = it.membersRequested && laundry.membership == Membership.ACTIVE,
             importPreview = it.importPreview.takeIf { laundry.canApprove },
         )
     }
@@ -455,7 +454,6 @@ internal class LaundryViewModel(
 
     private companion object {
         val USERNAME = Regex("[A-Za-z0-9_.-]{3,32}")
-        val CODE = Regex("[A-Z0-9]{6}")
     }
 }
 

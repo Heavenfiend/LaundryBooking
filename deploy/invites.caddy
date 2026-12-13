@@ -1,0 +1,38 @@
+# Import inside the existing site block, before reverse_proxy.
+@invitation path_regexp invite ^/join/([A-Za-z0-9]{6})/?$
+handle @invitation {
+    header Content-Type "text/html; charset=utf-8"
+    header Referrer-Policy no-referrer
+    header Cache-Control no-store
+    respond <<HTML
+        <!doctype html>
+        <html lang="ru">
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Приглашение в LaundryBooking</title>
+        <style>
+            body { margin: 0; min-height: 100svh; display: grid; place-items: center;
+                   font: 1rem/1.5 system-ui,sans-serif; background: #f6faf8; color: #172623; }
+            main { max-width: 24rem; padding: 1.5rem; text-align: center; }
+            h1 { font-size: 1.5rem; line-height: 1.25; }
+            strong { display: block; font-size: 2rem; letter-spacing: .12em; user-select: all; }
+            a { color: #125953; }
+            .open { display: block; padding: .85rem; border-radius: .9rem; margin: 1.5rem 0;
+                    background: #125953; color: white; text-decoration: none; font-weight: 600; }
+            @media (prefers-color-scheme: dark) {
+                body { background: #101c19; color: #e2ece7; }
+                a { color: #89dbcc; }
+                .open { background: #89dbcc; color: #003730; }
+            }
+        </style>
+        <main>
+            LaundryBooking
+            <h1>Приглашение в прачечную</h1>
+            <strong>{re.invite.1}</strong>
+            <p>Откройте приложение или введите этот код в разделе «Найти по ID».</p>
+            <a class="open" href="laundrybooking://join/{re.invite.1}">Открыть в приложении</a>
+            <a href="https://github.com/Heavenfiend/LaundryBooking/releases/tag/v0.3.0">Скачать для Android</a>
+        </main>
+        </html>
+        HTML 200
+}

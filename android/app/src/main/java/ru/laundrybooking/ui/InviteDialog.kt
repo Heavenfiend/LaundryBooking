@@ -6,47 +6,62 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import ru.laundrybooking.domain.Invitation
 
 @Composable
 internal fun InviteDialog(code: String, dismiss: () -> Unit) {
     val context = LocalContext.current
-    val link = "laundrybooking://join/$code"
-    val qr = remember(link) { qrBitmap(link).asImageBitmap() }
+    val link = Invitation.link(code)
+    val qr by produceState<ImageBitmap?>(null, link) {
+        value = withContext(Dispatchers.Default) { qrBitmap(link).asImageBitmap() }
+    }
     var copied by remember(link) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Приглашение в прачечную") },
+        title = { Text("Приглашение", Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Image(qr, contentDescription = "QR-код приглашения", modifier = Modifier.size(192.dp))
+                Box(Modifier.size(192.dp), contentAlignment = Alignment.Center) {
+                    val bitmap = qr
+                    if (bitmap == null) CircularProgressIndicator()
+                    else Image(bitmap, contentDescription = "QR-код приглашения", modifier = Modifier.size(192.dp))
+                }
                 SelectionContainer { Text("ID $code", style = MaterialTheme.typography.titleMedium) }
-                Text("Открой ссылку или введи ID в LaundryBooking.")
+                Text("Отсканируйте QR-код или введите ID в приложении.", textAlign = TextAlign.Center)
                 TextButton(onClick = {
                     val clipboard = context.getSystemService(ClipboardManager::class.java)
                     clipboard.setPrimaryClip(ClipData.newPlainText("Приглашение LaundryBooking", link))

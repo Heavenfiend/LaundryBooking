@@ -9,7 +9,7 @@ plugins {
 }
 
 val apiUrl = providers.gradleProperty("LAUNDRY_API_URL")
-    .orElse("http://10.0.2.2:8000")
+    .orElse("http://109.69.63.188")
     .get()
     .trimEnd('/')
 val apiUri = URI(apiUrl)
@@ -28,9 +28,19 @@ android {
         applicationId = "ru.laundrybooking"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        manifestPlaceholders["inviteHost"] = apiUri.host
+        manifestPlaceholders["inviteScheme"] = apiUri.scheme
         buildConfigField("String", "API_URL", "\"$apiUrl\"")
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
     }
 
     buildFeatures {
@@ -54,6 +64,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")

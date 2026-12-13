@@ -1,5 +1,8 @@
 package ru.laundrybooking.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +79,11 @@ internal fun LaundryDetailsScreen(page: Page.Details, busy: Boolean, model: Laun
     val tabs = if (laundry.canApprove) listOf("Расписание", "Мои брони", "Участники", "Excel")
     else listOf("Расписание", "Мои брони", "Участники")
     val selectedTab = tab.coerceIn(tabs.indices)
+    LaunchedEffect(selectedTab, busy) {
+        if (selectedTab == 2 && !busy && page.members == null && !page.membersRequested) {
+            model.requestMembers()
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         LaundryHeading(laundry)
@@ -91,27 +100,34 @@ internal fun LaundryDetailsScreen(page: Page.Details, busy: Boolean, model: Laun
                 )
             }
         }
-        when (selectedTab) {
-            0 -> if (page.schedule != null) {
-                ScheduleScreen(
-                    schedule = page.schedule,
-                    selectedDay = selectedDay,
-                    selectDay = { selectedDay = it },
-                    busy = busy,
-                    book = { slotToBook = it },
-                    cancel = { bookingToCancel = it },
-                    export = model::prepareExcel,
-                )
-            } else {
-                DetailsPlaceholder(busy, "Расписание не загрузилось")
+        Crossfade(
+            targetState = selectedTab,
+            modifier = Modifier.weight(1f),
+            animationSpec = tween(160),
+            label = "Laundry tab",
+        ) { current ->
+            when (current) {
+                0 -> if (page.schedule != null) {
+                    ScheduleScreen(
+                        schedule = page.schedule,
+                        selectedDay = selectedDay,
+                        selectDay = { selectedDay = it },
+                        busy = busy,
+                        book = { slotToBook = it },
+                        cancel = { bookingToCancel = it },
+                        export = model::prepareExcel,
+                    )
+                } else {
+                    DetailsPlaceholder(busy, "Расписание не загрузилось")
+                }
+                1 -> if (page.schedule != null) {
+                    MyBookings(page.schedule, busy) { bookingToCancel = it }
+                } else {
+                    DetailsPlaceholder(busy, "Брони не загрузились")
+                }
+                2 -> MembersScreen(page.members, laundry.canApprove, busy, model::approve)
+                3 -> ExcelImportScreen(page.importPreview, busy, model)
             }
-            1 -> if (page.schedule != null) {
-                MyBookings(page.schedule, busy) { bookingToCancel = it }
-            } else {
-                DetailsPlaceholder(busy, "Брони не загрузились")
-            }
-            2 -> MembersScreen(page.members, laundry.canApprove, busy, model::approve)
-            3 -> ExcelImportScreen(page.importPreview, busy, model)
         }
     }
 
@@ -301,21 +317,21 @@ private fun SlotCard(
     val occupied = slot.bookings.isNotEmpty()
     val past = !occupied && !slot.canBook
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().animateContentSize(tween(180)),
         color = if (past) colors.surfaceContainerLow else colors.surfaceContainerLowest,
         contentColor = if (past) colors.onSurfaceVariant else colors.onSurface,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     "${slot.start.format(HOUR)}–${slot.end.format(HOUR)}",
-                    modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                    modifier = Modifier.padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -323,6 +339,7 @@ private fun SlotCard(
                     slot.canBook -> FilledTonalButton(
                         onClick = { book(slot) },
                         enabled = !busy,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         shape = MaterialTheme.shapes.medium,
                     ) { Text("Забронировать") }
                     own -> StatusLabel("Ваша бронь", colors.primaryContainer, colors.onPrimaryContainer)
@@ -411,8 +428,7 @@ private fun MembersScreen(members: List<LaundryMember>?, canApprove: Boolean, bu
         DetailsPlaceholder(busy, "Участники не загрузились")
         return
     }
-    val pending = members.filter { it.pending }
-    val active = members.filterNot { it.pending }
+    val (pending, active) = remember(members) { members.partition { it.pending } }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
@@ -437,11 +453,11 @@ private fun MembersScreen(members: List<LaundryMember>?, canApprove: Boolean, bu
                         Text(request.displayName, style = MaterialTheme.typography.titleMedium)
                         Text("@${request.username}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                        FilledTonalButton(
-                            onClick = { approve(request.userId) },
-                            enabled = !busy,
-                            shape = MaterialTheme.shapes.medium,
-                        ) { Text("Одобрить") }
+                    FilledTonalButton(
+                        onClick = { approve(request.userId) },
+                        enabled = !busy,
+                        shape = MaterialTheme.shapes.medium,
+                    ) { Text("Одобрить") }
                 }
             }
         }

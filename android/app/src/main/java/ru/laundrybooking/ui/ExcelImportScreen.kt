@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,9 +44,13 @@ internal fun ExcelImportScreen(preview: ExcelPreview?, busy: Boolean, model: Lau
         }
     }
 
-    val checked = preview?.rows?.zip(preview.results).orEmpty().filterNot { (row, _) -> row.skip }
-    val blocked = checked.any { (_, result) -> result.status in listOf("error", "conflict") }
-    val canApply = !blocked && checked.any { (_, result) -> result.status != "unchanged" }
+    val (blocked, canApply) = remember(preview) {
+        val selected = preview?.results.orEmpty().filterIndexed { index, _ ->
+            preview?.rows?.get(index)?.skip == false
+        }
+        val hasErrors = selected.any { it.status == "error" || it.status == "conflict" }
+        hasErrors to (!hasErrors && selected.any { it.status != "unchanged" })
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),

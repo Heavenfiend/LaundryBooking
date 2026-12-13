@@ -3,6 +3,8 @@ package ru.laundrybooking.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -118,15 +120,12 @@ internal fun LaundryTheme(dark: Boolean, content: @Composable () -> Unit) {
 internal fun LaundryApp(
     model: LaundryViewModel,
     theme: ThemeMode,
-    server: String,
     bookingConfirmed: (Booking) -> Unit,
-    changeServer: (String) -> Unit,
     selectTheme: (ThemeMode) -> Unit,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var inviteCode by rememberSaveable { mutableStateOf<String?>(null) }
-    var showServer by rememberSaveable { mutableStateOf(false) }
     val exportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(XLSX),
     ) { uri ->
@@ -172,20 +171,20 @@ internal fun LaundryApp(
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(Modifier.widthIn(max = 620.dp).fillMaxSize()) {
-                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                state.error?.let { Feedback(it, isError = true, dismiss = model::clearFeedback) }
-                state.notice?.let { Feedback(it, isError = false, dismiss = model::clearFeedback) }
+                Column(Modifier.fillMaxWidth().animateContentSize(tween(180))) {
+                    state.error?.let { Feedback(it, isError = true, dismiss = model::clearFeedback) }
+                    state.notice?.let { Feedback(it, isError = false, dismiss = model::clearFeedback) }
+                }
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (val auth = state.auth) {
                         AuthState.Restoring -> Loading()
-                        AuthState.RetryRestore -> if (state.busy) Loading() else RestoreSession(model) { showServer = true }
-                        AuthState.SignedOut -> AuthScreen(state.busy, model) { showServer = true }
+                        AuthState.RetryRestore -> if (state.busy) Loading() else RestoreSession(model)
+                        AuthState.SignedOut -> AuthScreen(state.busy, model)
                         is AuthState.SignedIn -> when (val page = state.page) {
                             Page.Home -> HomeScreen(auth.account, state.laundries, state.busy, model)
                             Page.Settings -> SettingsScreen(
                                 auth.account, theme, selectTheme, state.busy, model::logout,
-                                server, openServerSettings = { showServer = true },
                             )
                             Page.Create -> CreateLaundryScreen(state.busy, model::create)
                             Page.Find -> FindLaundryScreen(state.busy, model::find)
@@ -196,15 +195,12 @@ internal fun LaundryApp(
                     }
                 }
             }
+            if (state.busy && state.auth is AuthState.SignedIn) {
+                LinearProgressIndicator(Modifier.widthIn(max = 620.dp).fillMaxWidth())
+            }
         }
     }
     inviteCode?.let { code -> InviteDialog(code) { inviteCode = null } }
-    if (showServer) {
-        ServerAddressDialog(server, dismiss = { showServer = false }) {
-            showServer = false
-            changeServer(it)
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -273,7 +269,7 @@ internal fun Loading() {
 }
 
 @Composable
-private fun RestoreSession(model: LaundryViewModel, openServerSettings: () -> Unit) {
+private fun RestoreSession(model: LaundryViewModel) {
     Column(
         Modifier.fillMaxWidth().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -281,7 +277,6 @@ private fun RestoreSession(model: LaundryViewModel, openServerSettings: () -> Un
         Text("Восстановление сеанса", style = MaterialTheme.typography.headlineSmall)
         Button(onClick = model::restoreSession) { Text("Повторить") }
         TextButton(onClick = model::logout) { Text("Войти заново") }
-        TextButton(onClick = openServerSettings) { Text("Адрес сервера") }
     }
 }
 

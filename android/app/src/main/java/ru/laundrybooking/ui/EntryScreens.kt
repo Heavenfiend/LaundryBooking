@@ -1,5 +1,11 @@
 package ru.laundrybooking.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -56,7 +62,7 @@ import ru.laundrybooking.domain.Membership
 import ru.laundrybooking.domain.Role
 
 @Composable
-internal fun AuthScreen(busy: Boolean, model: LaundryViewModel, openServerSettings: () -> Unit) {
+internal fun AuthScreen(busy: Boolean, model: LaundryViewModel) {
     var register by rememberSaveable { mutableStateOf(false) }
     var username by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
@@ -68,7 +74,7 @@ internal fun AuthScreen(busy: Boolean, model: LaundryViewModel, openServerSettin
         if (register) model.register(username, name, password) else model.login(username, password)
     }
 
-    FormColumn {
+    FormColumn(centered = true) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
@@ -83,35 +89,43 @@ internal fun AuthScreen(busy: Boolean, model: LaundryViewModel, openServerSettin
                     LaundryLogo(Modifier.size(40.dp))
                     Text("LaundryBooking", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
-                Text(
-                    if (register) "Создайте аккаунт" else "Войдите в аккаунт",
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                AnimatedContent(
+                    targetState = register,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(100)) },
+                    label = "Auth title",
+                ) { creating ->
+                    Text(
+                        if (creating) "Регистрация" else "Вход в аккаунт",
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
-        OutlinedTextField(
-            value = username,
-            onValueChange = { username = it },
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            label = { Text("Логин") },
-            enabled = !busy,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
-        )
-        if (register) {
+        Column {
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
+                value = username,
+                onValueChange = { username = it },
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
-                label = { Text("Имя для расписания") },
+                label = { Text("Логин") },
                 enabled = !busy,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
             )
+            AnimatedVisibility(visible = register) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    label = { Text("Имя для расписания") },
+                    enabled = !busy,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                )
+            }
         }
         OutlinedTextField(
             value = password,
@@ -141,6 +155,7 @@ internal fun AuthScreen(busy: Boolean, model: LaundryViewModel, openServerSettin
         }
         TextButton(
             onClick = {
+                focus.clearFocus()
                 register = !register
                 password = ""
                 showPassword = false
@@ -151,11 +166,6 @@ internal fun AuthScreen(busy: Boolean, model: LaundryViewModel, openServerSettin
         ) {
             Text(if (register) "Уже есть аккаунт" else "Создать аккаунт")
         }
-        TextButton(
-            onClick = openServerSettings,
-            enabled = !busy,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        ) { Text("Адрес сервера") }
     }
 }
 
@@ -183,15 +193,27 @@ internal fun HomeScreen(account: Account, laundries: List<Laundry>?, busy: Boole
                         fontWeight = FontWeight.SemiBold,
                     )
                     FlowRow(
-                        modifier = Modifier.padding(top = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Button(onClick = model::openCreate, enabled = !busy, shape = MaterialTheme.shapes.medium) {
+                        Button(
+                            onClick = model::openCreate,
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = MaterialTheme.shapes.medium,
+                        ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text("Создать", modifier = Modifier.padding(start = 8.dp))
                         }
-                        OutlinedButton(onClick = model::openFind, enabled = !busy, shape = MaterialTheme.shapes.medium) {
+                        OutlinedButton(
+                            onClick = model::openFind,
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            shape = MaterialTheme.shapes.medium,
+                        ) {
                             Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text("Найти по ID", modifier = Modifier.padding(start = 8.dp))
                         }
@@ -213,22 +235,29 @@ internal fun HomeScreen(account: Account, laundries: List<Laundry>?, busy: Boole
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerLowest),
                     border = CardDefaults.outlinedCardBorder(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().animateItem(),
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(laundry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         if (laundry.description.isNotEmpty()) {
                             Text(laundry.description, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        Text(
-                            "ID ${laundry.code}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                        )
-                        if (laundry.membership == Membership.PENDING) {
-                            StatusLabel(laundry.membershipLabel(), colors.tertiaryContainer, colors.onTertiaryContainer)
-                        } else {
-                            StatusLabel(laundry.membershipLabel(), colors.secondaryContainer, colors.onSecondaryContainer)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "ID ${laundry.code}",
+                                modifier = Modifier.align(Alignment.CenterVertically).padding(end = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                            if (laundry.membership == Membership.PENDING) {
+                                StatusLabel(laundry.membershipLabel(), colors.tertiaryContainer, colors.onTertiaryContainer)
+                            } else {
+                                StatusLabel(laundry.membershipLabel(), colors.secondaryContainer, colors.onSecondaryContainer)
+                            }
                         }
                     }
                 }
@@ -303,13 +332,12 @@ internal fun FindLaundryScreen(busy: Boolean, find: (String) -> Unit) {
             onValueChange = { code = it },
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
-            label = { Text("ID прачечной") },
-            supportingText = { Text("Шесть букв или цифр из приглашения") },
+            label = { Text("ID или ссылка на прачечную") },
+            supportingText = { Text("Вставьте ссылку или введите 6 символов") },
             enabled = !busy,
             singleLine = true,
             keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
-                keyboardType = KeyboardType.Ascii,
+                keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Search,
             ),
             keyboardActions = KeyboardActions(onSearch = { if (!busy) submit() }),
@@ -324,10 +352,14 @@ internal fun FindLaundryScreen(busy: Boolean, find: (String) -> Unit) {
 }
 
 @Composable
-private fun FormColumn(content: @Composable ColumnScope.() -> Unit) {
+private fun FormColumn(
+    centered: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val alignment = if (centered) Alignment.CenterVertically else Alignment.Top
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, alignment),
         content = content,
     )
 }

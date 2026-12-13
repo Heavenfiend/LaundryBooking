@@ -27,6 +27,7 @@ import ru.laundrybooking.data.FastApiTransport
 import ru.laundrybooking.data.LaundryApiAdapter
 import ru.laundrybooking.data.SessionStore
 import ru.laundrybooking.domain.Booking
+import ru.laundrybooking.domain.Invitation
 import ru.laundrybooking.ui.LaundryApp
 import ru.laundrybooking.ui.LaundryTheme
 import ru.laundrybooking.ui.LaundryViewModel
@@ -35,10 +36,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    private val connectionPreferences by lazy { getSharedPreferences("laundry_connection", MODE_PRIVATE) }
-
-    private fun savedServer(): String = connectionPreferences.getString("server", null) ?: BuildConfig.API_URL
-
     private var pendingNotification: Booking? = null
     private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         pendingNotification?.let { if (allowed) notifyBooking(it) }
@@ -48,7 +45,7 @@ class MainActivity : ComponentActivity() {
     private val model: LaundryViewModel by viewModels {
         viewModelFactory {
             initializer {
-                val url = savedServer()
+                val url = BuildConfig.API_URL
                 LaundryViewModel(
                     LaundryApiAdapter(FastApiTransport(url)),
                     SessionStore(applicationContext, url),
@@ -63,7 +60,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val preferences = getSharedPreferences("laundry_appearance", MODE_PRIVATE)
         setContent {
-            var server by remember { mutableStateOf(savedServer()) }
             var theme by remember {
                 val saved = preferences.getString("theme", null)
                 mutableStateOf(ThemeMode.entries.firstOrNull { it.name == saved } ?: ThemeMode.SYSTEM)
@@ -83,15 +79,7 @@ class MainActivity : ComponentActivity() {
                 LaundryApp(
                     model,
                     theme,
-                    server,
                     bookingConfirmed = ::onBookingConfirmed,
-                    changeServer = { url ->
-                        if (url != server && !model.state.value.busy) {
-                            model.changeServer(LaundryApiAdapter(FastApiTransport(url)), SessionStore(applicationContext, url))
-                            server = url
-                            connectionPreferences.edit().putString("server", url).apply()
-                        }
-                    },
                 ) { selected ->
                     theme = selected
                     preferences.edit().putString("theme", selected.name).apply()
@@ -107,9 +95,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openInvite(intent: Intent) {
-        val uri = intent.data ?: return
-        if (intent.action != Intent.ACTION_VIEW || uri.scheme != "laundrybooking" || uri.host != "join") return
-        uri.pathSegments.singleOrNull()?.let(model::receiveInvitation)
+        if (intent.action != Intent.ACTION_VIEW) return
+        intent.dataString?.let(Invitation::fromLink)?.let(model::receiveInvitation)
     }
 
     private fun onBookingConfirmed(booking: Booking) {

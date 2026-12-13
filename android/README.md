@@ -1,36 +1,34 @@
 # LaundryBooking для Android
 
-## Запуск
+## Запуск на телефоне
 
-Нужны Docker Desktop, Android Studio с Android SDK 36 и JDK 17. Приложение устанавливается на Android 8.0 и новее.
+Установите [APK v0.3.0](https://github.com/Heavenfiend/LaundryBooking/releases/tag/v0.3.0) на Android 8.0 или новее. Приложение обращается к `http://109.69.63.188` через интернет. [Проверить API](http://109.69.63.188/api/health)
 
-1. Из корня репозитория запустите `docker compose up -d --build db backend`. Готовность API можно проверить на [странице Swagger](http://localhost:8000/docs).
-2. Откройте папку `android` в Android Studio. В **Settings → Build, Execution, Deployment → Build Tools → Gradle** выберите JDK 17 в поле **Gradle JDK**. [Настройки JDK в Android Studio](https://developer.android.com/build/jdks#gradle-jdk)
-3. Выберите эмулятор и нажмите **Run**. Debug-сборка по умолчанию обращается к `http://10.0.2.2:8000`, адресу компьютера из Android Emulator. [Документация Android Emulator](https://developer.android.com/studio/run/emulator-networking-address)
-4. Для сборки APK из PowerShell перейдите в `android` и выполните команду ниже. APK появится в `app/build/outputs/apk/debug/app-debug.apk`.
+После перехода с локального сервера зарегистрируйтесь на VPS или войдите в существующий там аккаунт. Приложение использует сохранённый токен только для того же адреса. HTTP передаёт данные без шифрования, для демо используйте отдельный пароль.
 
-```powershell
-.\gradlew.bat :app:assembleDebug
-```
+Приглашение и QR-код содержат адрес вида `http://109.69.63.188/join/AB3DE4`. Открыть прачечную можно и через «Найти по ID» — вставьте ссылку целиком или введите последние шесть символов. Старые ссылки `laundrybooking://join/AB3DE4` открываются в приложении.
 
-### Установка готового APK на телефон
+## Настройка приглашений на VPS
 
-1. Запустите FastAPI и PostgreSQL командой Docker Compose из корня репозитория.
-2. Подключите телефон и компьютер к одной сети. На компьютере выполните `ipconfig` и посмотрите IPv4-адрес Wi-Fi или Ethernet.
-3. Проверьте с телефона `http://IP_КОМПЬЮТЕРА:8000/api/health`. Ответ `{"ok":true}` подтверждает, что сервер доступен.
-4. В приложении откройте «Адрес сервера» на экране входа или в настройках. Введите `http://IP_КОМПЬЮТЕРА:8000` и сохраните. При смене сети адрес можно отредактировать здесь же.
+Для открытия ссылки из браузера поместите [invites.caddy](../deploy/invites.caddy) рядом с действующим Caddyfile. Внутри блока сайта перед `reverse_proxy` добавьте строку `import invites.caddy`. В контейнере оба файла должны быть доступны Caddy. Проверьте конфигурацию командой `caddy validate --config /etc/caddy/Caddyfile` и примените её через `caddy reload --config /etc/caddy/Caddyfile` в том же окружении.
 
-Свойство `LAUNDRY_API_URL` позволяет задать адрес по умолчанию при собственной сборке.
+Проверьте `/join/AB3DE4` в браузере. Страница должна показать код и кнопку «Открыть в приложении». Заявку пользователь подтверждает сам. Маршрут `/api/health` должен по-прежнему возвращать `{"ok":true}`.
+
+## Сборка для разработки
+
+Откройте каталог `android` в Android Studio с Android SDK 36 и JDK 17. Для сборки с адресом VPS выполните в этом каталоге `.\gradlew.bat :app:assembleDebug`. Путь к файлу — `app/build/outputs/apk/debug/app-debug.apk`.
+
+Для локального теста запустите `docker compose up -d --build db backend` в корне проекта. Из каталога `android` соберите APK для эмулятора.
 
 ```powershell
-.\gradlew.bat :app:assembleDebug "-PLAUNDRY_API_URL=http://192.168.1.50:8000"
+.\gradlew.bat :app:assembleDebug "-PLAUNDRY_API_URL=http://10.0.2.2:8000"
 ```
 
-Для Run из Android Studio то же свойство можно добавить в пользовательский `~/.gradle/gradle.properties`. На macOS и Linux запуск Wrapper выглядит как `bash ./gradlew :app:assembleDebug`. Используйте HTTP в debug-сборке для локальной сети и HTTPS для внешнего сервера.
+Команда `.\gradlew.bat :app:assembleRelease` собирает оптимизированный APK, который перед установкой нужно подписать. Для обновления используйте тот же ключ, что и у предыдущей установленной версии.
 
 ## Демо с двумя аккаунтами
 
-Для версии 0.2.0 запустите бэкенд из исходников той же версии. Обновить существующие контейнеры можно командой `docker compose up -d --build`.
+Для показа недельного лимита и полной истории сервер должен возвращать поля `weekly_remaining_minutes` и `my_bookings` в расписании. Их поддерживает бэкенд из этого репозитория начиная с v0.2.0.
 
 1. Создайте аккаунт владельца и прачечную. В «Поделиться прачечной» покажите QR, скопируйте ссылку или продиктуйте ID.
 2. Откройте «Настройки» через шестерёнку на главной и выйдите из аккаунта. Зарегистрируйте участника, найдите прачечную по ID и подайте заявку.
