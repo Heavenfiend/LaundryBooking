@@ -1,5 +1,6 @@
 package ru.laundrybooking.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -42,15 +42,22 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -58,6 +65,8 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import ru.laundrybooking.domain.Booking
 import ru.laundrybooking.domain.BookingSlot
+import ru.laundrybooking.domain.BookingTimeStatus
+import ru.laundrybooking.domain.LaundryHours
 import ru.laundrybooking.domain.Laundry
 import ru.laundrybooking.domain.LaundryMember
 import ru.laundrybooking.domain.Membership
@@ -240,7 +249,10 @@ private fun ScheduleScreen(
         val count = ChronoUnit.DAYS.between(today, lastDay).toInt() + 1
         List(count) { today.plusDays(it.toLong()) }
     }
-    val slots = remember(schedule, day) { schedule.slots(day) }
+    val slots = remember(schedule, day) {
+        // Keep existing night bookings visible and cancellable, but skip empty overnight rows.
+        schedule.slots(day).filter { !it.quietHours || it.bookings.isNotEmpty() }
+    }
     val datesScroll = rememberLazyListState(initialFirstVisibleItemIndex = days.indexOf(day).coerceAtLeast(0))
 
     Column(Modifier.fillMaxSize()) {
@@ -276,18 +288,34 @@ private fun ScheduleScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(day.format(LONG_DAY), style = MaterialTheme.typography.titleMedium)
-                val remaining = schedule.minutesLeft(day)
-                Text(
-                    if (remaining == null) "Местное время прачечной" else "На эту неделю осталось ${formatMinutes(remaining)} из 4 ч",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(day.format(LONG_DAY), style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() })
+                schedule.minutesLeft(day)?.let { remaining ->
+                    Text(
+                        "На эту неделю осталось ${formatMinutes(remaining)} из 4 ч",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             TextButton(onClick = export, enabled = !busy) { Text("Сохранить Excel") }
         }
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Text(
+                NIGHT_BOOKING_MESSAGE,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         key(day) {
-            val first = if (day == today) slots.indexOfFirst { it.end > schedule.now }.coerceAtLeast(0) else 0
+            val first = if (day == today) {
+                slots.indexOfFirst { it.end > schedule.now }.takeIf { it >= 0 } ?: slots.lastIndex.coerceAtLeast(0)
+            } else 0
             val slotsScroll = rememberLazyListState(initialFirstVisibleItemIndex = first)
             LazyColumn(
                 state = slotsScroll,
@@ -295,7 +323,7 @@ private fun ScheduleScreen(
                 contentPadding = PaddingValues(start = 20.dp, top = 6.dp, end = 20.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(slots, key = { index, _ -> index }) { _, slot ->
+                items(slots, key = { it.start.toLocalTime().toSecondOfDay() }) { slot ->
                     SlotCard(slot, schedule.now, schedule.bookingUntil, busy, book, cancel)
                 }
             }
@@ -315,11 +343,11 @@ private fun SlotCard(
     val colors = MaterialTheme.colorScheme
     val own = slot.bookings.any { it.mine }
     val occupied = slot.bookings.isNotEmpty()
-    val past = !occupied && !slot.canBook
+    val unavailable = !occupied && !slot.canBook
     Surface(
         modifier = Modifier.fillMaxWidth().animateContentSize(tween(180)),
-        color = if (past) colors.surfaceContainerLow else colors.surfaceContainerLowest,
-        contentColor = if (past) colors.onSurfaceVariant else colors.onSurface,
+        color = if (unavailable) colors.surfaceContainerLow else colors.surfaceContainerLowest,
+        contentColor = if (unavailable) colors.onSurfaceVariant else colors.onSurface,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
@@ -366,57 +394,78 @@ private fun SlotCard(
 
 @Composable
 private fun MyBookings(schedule: Schedule, busy: Boolean, cancel: (Booking) -> Unit) {
-    val upcoming = remember(schedule) { schedule.myBookings() }
-    val history = remember(schedule) { schedule.history() }
-    val colors = MaterialTheme.colorScheme
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val now by produceState(schedule.currentTime(SystemClock.elapsedRealtime()), schedule, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = schedule.currentTime(SystemClock.elapsedRealtime())
+                delay(1_000L)
+            }
+        }
+    }
+    val upcoming = remember(schedule, now) { schedule.myBookings(now) }
+    val history = remember(schedule, now) { schedule.history(now) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item { Text("Предстоящие", style = MaterialTheme.typography.titleMedium) }
-        if (upcoming.isEmpty()) {
-            item { EmptyPanel("Предстоящих броней нет") }
-        }
+        item { Text("Предстоящие и активные", style = MaterialTheme.typography.titleMedium) }
+        if (upcoming.isEmpty()) item { EmptyPanel("Активных и предстоящих броней нет") }
         items(upcoming, key = { it.id }) { booking ->
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainerLow,
-            ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.DateRange, contentDescription = null, tint = colors.primary)
-                        Text(booking.fullTimeRange(), style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (booking.note.isNotEmpty()) {
-                        Text(booking.note, modifier = Modifier.padding(top = 4.dp))
-                    }
-                    TextButton(
-                        onClick = { cancel(booking) },
-                        enabled = !busy,
-                        modifier = Modifier.align(Alignment.End),
-                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
-                    ) { Text("Отменить бронь") }
-                }
-            }
+            MyBookingCard(booking, booking.statusAt(now), busy) { cancel(booking) }
         }
         item { Text("История за 14 дней", style = MaterialTheme.typography.titleMedium) }
         if (history.isEmpty()) item { EmptyPanel("Завершённых броней нет") }
         items(history, key = { it.id }) { booking ->
-            Surface(
+            MyBookingCard(booking, BookingTimeStatus.Completed, busy)
+        }
+    }
+}
+
+@Composable
+private fun MyBookingCard(
+    booking: Booking,
+    status: BookingTimeStatus,
+    busy: Boolean,
+    cancel: (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainerLow,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(booking.fullTimeRange(), style = MaterialTheme.typography.titleMedium)
-                    if (booking.note.isNotEmpty()) Text(booking.note)
+                Text(booking.fullTimeRange(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                when (status) {
+                    is BookingTimeStatus.Upcoming ->
+                        StatusLabel(status.label(), colors.primaryContainer, colors.onPrimaryContainer)
+                    BookingTimeStatus.Active -> {
+                        val dark = colors.surface.luminance() < 0.5f
+                        StatusLabel(
+                            "Активно",
+                            if (dark) Color(0xFF173C2A) else Color(0xFFD8F5E4),
+                            if (dark) Color(0xFFB5F5CB) else Color(0xFF195D35),
+                        )
+                    }
+                    BookingTimeStatus.Completed ->
+                        StatusLabel("Завершено", colors.surfaceContainerHigh, colors.onSurfaceVariant)
                 }
+            }
+            if (booking.note.isNotEmpty()) Text(booking.note)
+            if (cancel != null) {
+                TextButton(
+                    onClick = cancel,
+                    enabled = !busy,
+                    modifier = Modifier.align(Alignment.End),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                ) { Text("Отменить бронь") }
             }
         }
     }
@@ -516,6 +565,13 @@ private fun BookingDialog(slot: BookingSlot, durations: List<Int>, dismiss: () -
                         )
                     }
                 }
+                if (!LaundryHours.allowsDuration(slot.start, 60)) {
+                    Text(
+                        "60 минут недоступны: стирку нужно закончить к 23:00.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -546,6 +602,8 @@ private fun formatMinutes(minutes: Int): String = when {
     minutes % 60 == 0 -> "${minutes / 60} ч"
     else -> "${minutes / 60} ч ${minutes % 60} мин"
 }
+
+internal const val NIGHT_BOOKING_MESSAGE = "Стирка доступна с 07:00 до 23:00."
 
 private val RUSSIAN = Locale.forLanguageTag("ru")
 private val SHORT_DAY = DateTimeFormatter.ofPattern("EE d.MM", RUSSIAN)

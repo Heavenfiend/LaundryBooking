@@ -28,8 +28,8 @@ android {
         applicationId = "ru.laundrybooking"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "1.0.0"
         manifestPlaceholders["inviteHost"] = apiUri.host
         manifestPlaceholders["inviteScheme"] = apiUri.scheme
         buildConfigField("String", "API_URL", "\"$apiUrl\"")

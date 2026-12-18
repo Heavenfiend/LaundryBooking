@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,7 +63,13 @@ import ru.laundrybooking.domain.Membership
 import ru.laundrybooking.domain.Role
 
 @Composable
-internal fun AuthScreen(busy: Boolean, model: LaundryViewModel) {
+internal fun AuthScreen(
+    busy: Boolean,
+    model: LaundryViewModel,
+    theme: ThemeMode,
+    selectTheme: (ThemeMode) -> Unit,
+) {
+    var showTheme by rememberSaveable { mutableStateOf(false) }
     var register by rememberSaveable { mutableStateOf(false) }
     var username by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
@@ -78,8 +85,8 @@ internal fun AuthScreen(busy: Boolean, model: LaundryViewModel) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(
@@ -166,6 +173,18 @@ internal fun AuthScreen(busy: Boolean, model: LaundryViewModel) {
         ) {
             Text(if (register) "Уже есть аккаунт" else "Создать аккаунт")
         }
+        TextButton(
+            onClick = { focus.clearFocus(); showTheme = true },
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) { Text("Тема: ${theme.label}") }
+    }
+    if (showTheme) {
+        AlertDialog(
+            onDismissRequest = { showTheme = false },
+            title = { Text("Тема оформления") },
+            text = { ThemeOptions(theme, selectTheme) },
+            confirmButton = { TextButton(onClick = { showTheme = false }) { Text("Готово") } },
+        )
     }
 }
 
@@ -181,8 +200,8 @@ internal fun HomeScreen(account: Account, laundries: List<Laundry>?, busy: Boole
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.extraLarge,
-                color = colors.primaryContainer,
-                contentColor = colors.onPrimaryContainer,
+                color = colors.surfaceContainerLow,
+                contentColor = colors.onSurface,
             ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(account.displayName, style = MaterialTheme.typography.bodyMedium)

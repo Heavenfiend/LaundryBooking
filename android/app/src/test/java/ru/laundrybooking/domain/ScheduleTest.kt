@@ -40,6 +40,73 @@ class ScheduleTest {
     }
 
     @Test
+    fun onlyStartsFromSevenUpToButNotIncludingTwentyThreeAreAllowed() {
+        val tomorrow = today.plusDays(1)
+        val schedule = schedule()
+        for ((hour, minute) in listOf(0 to 0, 6 to 30, 23 to 0, 23 to 30)) {
+            val start = tomorrow.atTime(hour, minute)
+            assertFalse(schedule.slots(tomorrow).single { it.start == start }.canBook)
+            assertTrue(schedule.bookingDurations(start).isEmpty())
+        }
+        for ((hour, minute) in listOf(7 to 0, 22 to 0)) {
+            val start = tomorrow.atTime(hour, minute)
+            assertTrue(schedule.slots(tomorrow).single { it.start == start }.canBook)
+            assertEquals(listOf(30, 60), schedule.bookingDurations(start))
+        }
+    }
+
+    @Test
+    fun sixtyMinutesAtTwentyTwoThirtyIsBlockedButEndingAtTwentyThreeIsAllowed() {
+        val tomorrow = today.plusDays(1)
+        val schedule = schedule()
+        val lastSlot = tomorrow.atTime(22, 30)
+        assertEquals(listOf(30), schedule.bookingDurations(lastSlot))
+        assertTrue(schedule.slots(tomorrow).single { it.start == lastSlot }.canBook)
+        assertFalse(LaundryHours.allowsDuration(lastSlot, 60))
+        assertTrue(LaundryHours.allowsDuration(tomorrow.atTime(22, 0), 60))
+    }
+
+    @Test
+    fun myBookingMovesFromUpcomingToActiveToHistoryAtExactBoundaries() {
+        val booking = booking(1, now.plusMinutes(30), now.plusMinutes(60), mine = true)
+        val schedule = schedule(booking).copy(receivedAtElapsedMillis = 1_000L)
+        assertEquals("Через 30 мин", (booking.statusAt(now) as BookingTimeStatus.Upcoming).label())
+        val start = schedule.currentTime(1_801_000L)
+        assertEquals(booking.start, start)
+        assertEquals(BookingTimeStatus.Active, booking.statusAt(start))
+        assertEquals(listOf(booking), schedule.myBookings(start))
+        val end = schedule.currentTime(3_601_000L)
+        assertEquals(BookingTimeStatus.Completed, booking.statusAt(end))
+        assertTrue(schedule.myBookings(end).isEmpty())
+        assertEquals(listOf(booking), schedule.history(end))
+    }
+
+    @Test
+    fun countdownUsesDaysAndHoursOrHoursAndMinutesOrJustMinutes() {
+        fun label(start: LocalDateTime): String {
+            val booking = booking(1, start, start.plusMinutes(30), mine = true)
+            return (booking.statusAt(now) as BookingTimeStatus.Upcoming).label()
+        }
+        assertEquals("Через 1 д 23 ч", label(now.plusDays(1).plusHours(23).plusMinutes(9)))
+        assertEquals("Через 2 ч 15 мин", label(now.plusHours(2).plusMinutes(15)))
+        assertEquals("Через 5 мин", label(now.plusMinutes(5)))
+        assertEquals("Через 1 мин", label(now.plusSeconds(1)))
+    }
+
+    @Test
+    fun existingNightBookingRemainsVisibleAndCancellable() {
+        val start = today.plusDays(1).atTime(23, 0)
+        val booking = booking(1, start, start.plusMinutes(30), mine = true)
+        val schedule = schedule(booking)
+        val slot = schedule.slots(start.toLocalDate()).single { it.start == start }
+
+        assertTrue(slot.quietHours)
+        assertFalse(slot.canBook)
+        assertEquals(listOf(booking), slot.bookings)
+        assertEquals(listOf(booking), schedule.myBookings())
+    }
+
+    @Test
     fun historyOnlyContainsCompletedPersonalBookingsWithinFourteenDays() {
         val cutoff = now.minusDays(14)
         val recent = booking(1, cutoff.minusMinutes(30), cutoff, mine = true)

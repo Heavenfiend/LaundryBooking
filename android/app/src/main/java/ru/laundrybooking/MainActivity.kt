@@ -61,14 +61,9 @@ class MainActivity : ComponentActivity() {
         val preferences = getSharedPreferences("laundry_appearance", MODE_PRIVATE)
         setContent {
             var theme by remember {
-                val saved = preferences.getString("theme", null)
-                mutableStateOf(ThemeMode.entries.firstOrNull { it.name == saved } ?: ThemeMode.SYSTEM)
+                mutableStateOf(ThemeMode.fromPreference(preferences.getString("theme", null)))
             }
-            val dark = when (theme) {
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-            }
+            val dark = theme.usesDarkColors(isSystemInDarkTheme())
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !dark

@@ -1,5 +1,6 @@
 package ru.laundrybooking.data
 
+import android.os.SystemClock
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -24,7 +25,10 @@ import ru.laundrybooking.domain.Role
 import ru.laundrybooking.domain.Schedule
 import ru.laundrybooking.domain.Session
 
-internal class LaundryApiAdapter(private val http: FastApiTransport) : LaundryService {
+internal class LaundryApiAdapter(
+    private val http: FastApiTransport,
+    private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
+) : LaundryService {
     override suspend fun login(username: String, password: String): Session =
         post<AuthResponse>(listOf("auth", "login")) { encodeToString(LoginBody(username, password)) }
             .toSession()
@@ -48,6 +52,11 @@ internal class LaundryApiAdapter(private val http: FastApiTransport) : LaundrySe
             encodeToString(CreateLaundryBody(draft.name, draft.description, draft.capacity))
         }.toLaundry()
 
+    override suspend fun deleteLaundry(token: String, code: String) {
+        val result = http.json<DeleteLaundryResponse>(laundryPath(code), token, "DELETE")
+        if (!result.ok) throw InvalidApiResponse()
+    }
+
     override suspend fun join(token: String, code: String): Laundry =
         http.json<LaundryResponse>(laundryPath(code, "join"), token, "POST").toLaundry()
 
@@ -60,7 +69,7 @@ internal class LaundryApiAdapter(private val http: FastApiTransport) : LaundrySe
     }
 
     override suspend fun schedule(token: String, code: String): Schedule =
-        http.json<ScheduleResponse>(laundryPath(code, "bookings"), token).toSchedule()
+        http.json<ScheduleResponse>(laundryPath(code, "bookings"), token).toSchedule(elapsedRealtime())
 
     override suspend fun book(token: String, code: String, start: LocalDateTime, minutes: Int, note: String): Booking {
         // FastAPI передаёт местное время прачечной без смещения часового пояса.
@@ -113,6 +122,9 @@ private class RegisterBody(
 
 @Serializable
 private class CreateLaundryBody(val name: String, val description: String, val capacity: Int)
+
+@Serializable
+private class DeleteLaundryResponse(val ok: Boolean)
 
 @Serializable
 private class BookingBody(val start: String, val end: String, val note: String)
@@ -184,17 +196,24 @@ private class ScheduleResponse(
     @SerialName("weekly_remaining_minutes") val remaining: Map<String, Int> = emptyMap(),
     @SerialName("my_bookings") val mine: List<BookingResponse>? = null,
 ) {
-    fun toSchedule(): Schedule {
+    fun toSchedule(receivedAtElapsedMillis: Long): Schedule {
         val serverNow = LocalDateTime.parse(now)
+        val firstDay = LocalDate.parse(dateFrom)
+        val lastDay = LocalDate.parse(dateTo)
+        val lastStart = bookingUntil?.let(LocalDateTime::parse) ?: serverNow.plusDays(7)
+        if (firstDay > lastDay || lastDay < serverNow.toLocalDate() || lastStart < serverNow) {
+            throw InvalidApiResponse()
+        }
         val entries = bookings.map { it.toBooking() }
         return Schedule(
-            LocalDate.parse(dateFrom),
-            LocalDate.parse(dateTo),
+            firstDay,
+            lastDay,
             serverNow,
             entries,
-            bookingUntil?.let(LocalDateTime::parse) ?: serverNow.plusDays(7),
+            lastStart,
             remaining.mapKeys { LocalDate.parse(it.key) },
             mine?.map { it.toBooking() } ?: entries.filter { it.mine },
+            receivedAtElapsedMillis = receivedAtElapsedMillis,
         )
     }
 }

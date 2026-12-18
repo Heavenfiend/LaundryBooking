@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -41,10 +42,21 @@ import androidx.compose.ui.unit.dp
 import ru.laundrybooking.BuildConfig
 import ru.laundrybooking.domain.Account
 
-internal enum class ThemeMode(val label: String) {
-    SYSTEM("Как в системе"),
-    LIGHT("Светлая"),
-    DARK("Тёмная"),
+internal enum class ThemeMode(val label: String, val description: String) {
+    SYSTEM("Как в системе", "Следует теме телефона"),
+    LIGHT("Светлая", "Светлый фон и терракотовый акцент"),
+    DARK("Тёмная", "Графитовый фон и тёплый оранжевый");
+
+    fun usesDarkColors(systemIsDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemIsDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        fun fromPreference(value: String?): ThemeMode =
+            entries.firstOrNull { it.name == value } ?: SYSTEM
+    }
 }
 
 @Composable
@@ -94,32 +106,17 @@ internal fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.semantics { heading() },
                 )
+                Text(
+                    "Выбор сохранится на этом устройстве.",
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
                     color = colors.surfaceContainerLow,
                 ) {
-                    Column(Modifier.selectableGroup()) {
-                        ThemeMode.entries.forEachIndexed { index, option ->
-                            if (index != 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .selectable(
-                                        selected = option == theme,
-                                        role = Role.RadioButton,
-                                        onClick = { selectTheme(option) },
-                                    )
-                                    .heightIn(min = 56.dp)
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(selected = option == theme, onClick = null)
-                                Text(option.label, style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-                    }
+                    ThemeOptions(theme, selectTheme)
                 }
             }
         }
@@ -162,5 +159,43 @@ internal fun SettingsScreen(
                 TextButton(onClick = { confirmLogout = false }) { Text("Отмена") }
             },
         )
+    }
+}
+
+
+@Composable
+internal fun ThemeOptions(theme: ThemeMode, selectTheme: (ThemeMode) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.selectableGroup()) {
+        ThemeMode.entries.forEachIndexed { index, option ->
+            if (index != 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            Surface(
+                color = if (option == theme) colors.primaryContainer else Color.Transparent,
+                contentColor = if (option == theme) colors.onPrimaryContainer else colors.onSurface,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .selectable(
+                            selected = option == theme,
+                            role = Role.RadioButton,
+                            onClick = { selectTheme(option) },
+                        )
+                        .heightIn(min = 60.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = option == theme, onClick = null)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            option.description,
+                            color = if (option == theme) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

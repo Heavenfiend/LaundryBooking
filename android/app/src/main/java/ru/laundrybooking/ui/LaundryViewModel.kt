@@ -1,5 +1,6 @@
 package ru.laundrybooking.ui
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
@@ -23,6 +24,7 @@ import ru.laundrybooking.domain.Laundry
 import ru.laundrybooking.domain.LaundryDraft
 import ru.laundrybooking.domain.LaundryMember
 import ru.laundrybooking.domain.LaundryService
+import ru.laundrybooking.domain.LaundryHours
 import ru.laundrybooking.domain.Membership
 import ru.laundrybooking.domain.Schedule
 import ru.laundrybooking.domain.Session
@@ -164,6 +166,23 @@ internal class LaundryViewModel(
         }
     }
 
+    fun deleteLaundry(code: String) = authenticated { token ->
+        val laundry = details()?.laundry ?: return@authenticated
+        if (laundry.code != code || !laundry.canDelete) {
+            showError("Удалить стиралку может только её создатель.")
+            return@authenticated
+        }
+        service.deleteLaundry(token, laundry.code)
+        excelFile = null
+        mutableState.update { it.copy(
+            page = Page.Home,
+            laundries = it.laundries?.filterNot { entry -> entry.code == code },
+            exportFilename = null,
+            notice = "Стиралка удалена.",
+        ) }
+        loadLaundries(token)
+    }
+
     fun find(code: String) = authenticated { token ->
         val normalized = Invitation.fromInput(code)
         if (normalized == null) {
@@ -203,7 +222,11 @@ internal class LaundryViewModel(
     fun book(start: LocalDateTime, minutes: Int, note: String) = authenticated { token ->
         val page = details() ?: return@authenticated
         val schedule = page.schedule ?: return@authenticated
-        if (minutes !in schedule.bookingDurations(start)) {
+        if (!LaundryHours.allowsDuration(start, minutes)) {
+            showError(NIGHT_BOOKING_MESSAGE)
+            return@authenticated
+        }
+        if (minutes !in schedule.bookingDurations(start, schedule.currentTime(SystemClock.elapsedRealtime()))) {
             showError("Это время недоступно. Обновите расписание.")
             return@authenticated
         }
@@ -229,7 +252,8 @@ internal class LaundryViewModel(
     fun cancelBooking(booking: Booking) = authenticated { token ->
         val page = details() ?: return@authenticated
         val schedule = page.schedule ?: return@authenticated
-        if (schedule.personalBookings.none { it.id == booking.id && it.canCancel(schedule.now) }) {
+        val now = schedule.currentTime(SystemClock.elapsedRealtime())
+        if (schedule.personalBookings.none { it.id == booking.id && it.canCancel(now) }) {
             return@authenticated
         }
         try {

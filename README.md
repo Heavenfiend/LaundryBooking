@@ -47,7 +47,7 @@
 
 ## Быстрый старт
 
-Установите [Android APK](https://github.com/Heavenfiend/LaundryBooking/releases/tag/v0.3.0). Адрес VPS `http://109.69.63.188` задан при сборке. Подключение приглашений через Caddy и сборка для локального теста описаны в [инструкции Android](android/README.md).
+Установите [Android APK](https://github.com/Heavenfiend/LaundryBooking/releases/tag/v1.0.0). Адрес VPS `http://109.69.63.188` задан при сборке. Подключение приглашений через Caddy и сборка для локального теста описаны в [инструкции Android](android/README.md).
 
 Для самостоятельного запуска сервера нужен [Docker](https://docs.docker.com/get-docker/) с Docker Compose.
 Из корня репозитория запустите сервер и PostgreSQL.

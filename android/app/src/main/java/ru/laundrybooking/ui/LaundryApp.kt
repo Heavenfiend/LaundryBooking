@@ -19,12 +19,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,56 +65,99 @@ import java.io.IOException
 import ru.laundrybooking.R
 import ru.laundrybooking.data.XLSX
 import ru.laundrybooking.domain.Booking
+import ru.laundrybooking.domain.Laundry
 import ru.laundrybooking.domain.Membership
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF125953),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD9F1E9),
-    onPrimaryContainer = Color(0xFF083A34),
-    secondary = Color(0xFF4C635D),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE2EDE8),
-    onSecondaryContainer = Color(0xFF253A33),
-    tertiary = Color(0xFF735923),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFF7EBD3),
-    onTertiaryContainer = Color(0xFF503A15),
-    background = Color(0xFFF6FAF8),
-    surface = Color(0xFFF6FAF8),
-    surfaceContainer = Color(0xFFE9F1ED),
-    surfaceContainerLow = Color(0xFFF0F6F2),
-    surfaceContainerLowest = Color.White,
-    onSurface = Color(0xFF172623),
-    onSurfaceVariant = Color(0xFF435651),
-    outline = Color(0xFF6D807A),
-    outlineVariant = Color(0xFFC4D3CD),
-    surfaceVariant = Color(0xFFE0EBE5),
+    primary = Color(0xFFA23C00),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFFFDAC5),
+    onPrimaryContainer = Color(0xFF391500),
+    secondary = Color(0xFF64574E),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFF1E8E1),
+    onSecondaryContainer = Color(0xFF322821),
+    tertiary = Color(0xFF6C5A3D),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFF4E7CE),
+    onTertiaryContainer = Color(0xFF342713),
+    background = Color(0xFFFAF8F5),
+    surface = Color(0xFFFAF8F5),
+    surfaceTint = Color(0xFFA23C00),
+    surfaceBright = Color(0xFFFAF8F5),
+    surfaceDim = Color(0xFFDCD7D2),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF4F0EC),
+    surfaceContainer = Color(0xFFEEEAE5),
+    surfaceContainerHigh = Color(0xFFE8E3DE),
+    surfaceContainerHighest = Color(0xFFE2DDD8),
+    onBackground = Color(0xFF211D1B),
+    onSurface = Color(0xFF211D1B),
+    onSurfaceVariant = Color(0xFF534A44),
+    outline = Color(0xFF786C64),
+    outlineVariant = Color(0xFFD3C9C1),
+    surfaceVariant = Color(0xFFEEE5DD),
+    inverseSurface = Color(0xFF332E2A),
+    inverseOnSurface = Color(0xFFF7F1EC),
+    inversePrimary = Color(0xFFFFB487),
+    primaryFixed = Color(0xFFFFDAC5),
+    primaryFixedDim = Color(0xFFFFB487),
+    onPrimaryFixed = Color(0xFF391500),
+    onPrimaryFixedVariant = Color(0xFF783100),
+    secondaryFixed = Color(0xFFF1E8E1),
+    secondaryFixedDim = Color(0xFFD4C1B5),
+    onSecondaryFixed = Color(0xFF322821),
+    onSecondaryFixedVariant = Color(0xFF4A3D34),
+    tertiaryFixed = Color(0xFFF4E7CE),
+    tertiaryFixedDim = Color(0xFFEBD0A5),
+    onTertiaryFixed = Color(0xFF342713),
+    onTertiaryFixedVariant = Color(0xFF514228),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF89DBCC),
-    onPrimary = Color(0xFF003730),
-    primaryContainer = Color(0xFF174B42),
-    onPrimaryContainer = Color(0xFFAAEEE1),
-    secondary = Color(0xFFB5CCC1),
-    onSecondary = Color(0xFF21362E),
-    secondaryContainer = Color(0xFF354A43),
-    onSecondaryContainer = Color(0xFFD8E9E3),
-    tertiary = Color(0xFFE4C68E),
-    onTertiary = Color(0xFF41300E),
-    tertiaryContainer = Color(0xFF58451F),
-    onTertiaryContainer = Color(0xFFF7E3B5),
-    background = Color(0xFF101C19),
-    surface = Color(0xFF101C19),
-    surfaceContainer = Color(0xFF20302B),
-    surfaceContainerLow = Color(0xFF182620),
-    surfaceContainerLowest = Color(0xFF0D1714),
-    onSurface = Color(0xFFE2ECE7),
-    onSurfaceVariant = Color(0xFFBACBC3),
-    outline = Color(0xFF899C94),
-    outlineVariant = Color(0xFF45574F),
-    surfaceVariant = Color(0xFF30443B),
+    primary = Color(0xFFFF9D59),
+    onPrimary = Color(0xFF291300),
+    primaryContainer = Color(0xFF593018),
+    onPrimaryContainer = Color(0xFFFFDDC7),
+    secondary = Color(0xFFD4C1B5),
+    onSecondary = Color(0xFF352A23),
+    secondaryContainer = Color(0xFF36302C),
+    onSecondaryContainer = Color(0xFFF5E9E0),
+    tertiary = Color(0xFFEBD0A5),
+    onTertiary = Color(0xFF382B17),
+    tertiaryContainer = Color(0xFF463826),
+    onTertiaryContainer = Color(0xFFFFE5BF),
+    background = Color(0xFF131312),
+    surface = Color(0xFF131312),
+    surfaceTint = Color(0xFFFF9D59),
+    surfaceBright = Color(0xFF393531),
+    surfaceDim = Color(0xFF131312),
+    surfaceContainerLowest = Color(0xFF0E0E0E),
+    surfaceContainerLow = Color(0xFF1C1B19),
+    surfaceContainer = Color(0xFF24221F),
+    surfaceContainerHigh = Color(0xFF2B2825),
+    surfaceContainerHighest = Color(0xFF36322E),
+    onBackground = Color(0xFFF6EFE8),
+    onSurface = Color(0xFFF6EFE8),
+    onSurfaceVariant = Color(0xFFD3C8BF),
+    outline = Color(0xFF998C82),
+    outlineVariant = Color(0xFF544B44),
+    surfaceVariant = Color(0xFF423A34),
+    inverseSurface = Color(0xFFF2E9E2),
+    inverseOnSurface = Color(0xFF332E2A),
+    inversePrimary = Color(0xFFA23C00),
+    primaryFixed = Color(0xFFFFDAC5),
+    primaryFixedDim = Color(0xFFFFB487),
+    onPrimaryFixed = Color(0xFF391500),
+    onPrimaryFixedVariant = Color(0xFF783100),
+    secondaryFixed = Color(0xFFF1E8E1),
+    secondaryFixedDim = Color(0xFFD4C1B5),
+    onSecondaryFixed = Color(0xFF322821),
+    onSecondaryFixedVariant = Color(0xFF4A3D34),
+    tertiaryFixed = Color(0xFFF4E7CE),
+    tertiaryFixedDim = Color(0xFFEBD0A5),
+    onTertiaryFixed = Color(0xFF342713),
+    onTertiaryFixedVariant = Color(0xFF514228),
 )
 
 @Composable
@@ -163,6 +212,7 @@ internal fun LaundryApp(
                 refresh = model::refresh,
                 openSettings = model::openSettings,
                 share = { code -> inviteCode = code },
+                deleteLaundry = model::deleteLaundry,
             )
         }
     }) { padding ->
@@ -180,7 +230,7 @@ internal fun LaundryApp(
                     when (val auth = state.auth) {
                         AuthState.Restoring -> Loading()
                         AuthState.RetryRestore -> if (state.busy) Loading() else RestoreSession(model)
-                        AuthState.SignedOut -> AuthScreen(state.busy, model)
+                        AuthState.SignedOut -> AuthScreen(state.busy, model, theme, selectTheme)
                         is AuthState.SignedIn -> when (val page = state.page) {
                             Page.Home -> HomeScreen(auth.account, state.laundries, state.busy, model)
                             Page.Settings -> SettingsScreen(
@@ -212,6 +262,7 @@ private fun LaundryTopBar(
     refresh: () -> Unit,
     openSettings: () -> Unit,
     share: (String) -> Unit,
+    deleteLaundry: (String) -> Unit,
 ) {
     TopAppBar(
         title = {
@@ -247,6 +298,11 @@ private fun LaundryTopBar(
                     Icon(Icons.Default.Refresh, contentDescription = "Обновить")
                 }
             }
+            if (page is Page.Details && page.laundry.canDelete) {
+                key(page.laundry.code) {
+                    LaundryOwnerMenu(page.laundry, busy) { deleteLaundry(page.laundry.code) }
+                }
+            }
             if (page == Page.Home) {
                 IconButton(onClick = openSettings, enabled = !busy) {
                     Icon(Icons.Default.Settings, contentDescription = "Настройки")
@@ -254,6 +310,51 @@ private fun LaundryTopBar(
             }
         },
     )
+}
+
+@Composable
+private fun LaundryOwnerMenu(laundry: Laundry, busy: Boolean, delete: () -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box {
+        IconButton(onClick = { expanded = true }, enabled = !busy) {
+            Icon(Icons.Default.MoreVert, contentDescription = "Управление стиралкой")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Удалить стиралку", color = colors.error) },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = colors.error) },
+                enabled = !busy,
+                onClick = {
+                    expanded = false
+                    confirmDelete = true
+                },
+            )
+        }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Удалить стиралку?") },
+            text = {
+                Text("«${laundry.name}» исчезнет у всех участников вместе со всеми бронями. Отменить удаление нельзя.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDelete = false
+                        delete()
+                    },
+                    enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                ) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Отмена") }
+            },
+        )
+    }
 }
 
 @Composable
